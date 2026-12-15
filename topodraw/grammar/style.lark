@@ -1,0 +1,67 @@
+// ============================================================================
+// TopoDraw v1.0 — Independent Stylesheet Grammar (.style)
+// Lark LALR(1) + Contextual Lexer | Unified Line-Art & Volumetric Shading
+// ============================================================================
+
+start: item*
+
+?item: import_stmt
+     | preset_block
+     | style_rule
+
+import_stmt: "@import" STRING_LIT SEMI
+
+preset_block: "@preset" STYLE_IDENT ("extends" STYLE_IDENT)? LBRACE style_rule* RBRACE
+
+style_rule: selector_list LBRACE decl* RBRACE
+
+selector_list: selector (COMMA selector)*
+
+selector: selector_path attr_filter* pseudo_state*
+
+selector_path: STYLE_IDENT (DOT STYLE_IDENT)*
+
+attr_filter: LSQB STYLE_IDENT EQUALS attr_val RSQB
+?attr_val: STRING_LIT  -> val_string
+         | LATEX_REF   -> val_latex
+         | STYLE_IDENT -> val_ident
+
+pseudo_state: COLON STYLE_IDENT
+
+decl: STYLE_IDENT COLON prop_val_list SEMI
+
+prop_val_list: prop_val (COMMA prop_val)*
+
+?prop_val: STYLE_IDENT LPAR prop_val_list? RPAR -> val_func
+         | COLOR_HEX                            -> val_color
+         | DIMENSION                            -> val_dim
+         | STYLE_NUMBER                         -> val_num
+         | STRING_LIT                           -> val_string
+         | STYLE_IDENT                          -> val_ident
+
+// Lexical Terminals
+COLOR_HEX.4:    /#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})/
+DIMENSION.4:    /-?[0-9]+(?:\.[0-9]+)?(?:pt|px|mm|em|%|deg)/
+STYLE_NUMBER.3: /-?[0-9]+(?:\.[0-9]+)?/
+LATEX_REF.3:    /\\[A-Za-z]+(?:_(?:\{[^}]+\}|[A-Za-z0-9]))?/
+STRING_LIT.3:   /"(?:\\.|[^"\\])*"/
+STYLE_IDENT.2:  /[A-Za-z_][A-Za-z0-9_-]*/
+
+LBRACE: "{"
+RBRACE: "}"
+LSQB:   "["
+RSQB:   "]"
+LPAR:   "("
+RPAR:   ")"
+COMMA:  ","
+DOT:    "."
+COLON:  ":"
+SEMI:   ";"
+EQUALS: "="
+
+LINE_COMMENT:  /\/\/[^\r\n]*/
+BLOCK_COMMENT: /\/\*[\s\S]*?\*\//
+%import common.WS
+%ignore WS
+%ignore LINE_COMMENT
+%ignore BLOCK_COMMENT

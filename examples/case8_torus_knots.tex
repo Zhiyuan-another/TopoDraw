@@ -1,0 +1,28 @@
+\begin{topofigure}[layout=1x3, style=knot_tube, stylesheet={./styles/knot_tube.style}]
+  \begin{topodraw}
+    % 1. Embedded torus T^2 in R^3 hosting coprime (p,q)-torus knots as 1D submanifolds
+    M &\coloneqq \Embed[layout=standard](\mathbb{T}^2, \mathbb{R}^3) \\
+    \gamma_{2,3} : \TwoSidedCurve &\coloneqq \Curve(M, 2, 3) \\
+    \gamma_{3,4} : \TwoSidedCurve &\coloneqq \Curve(M, 3, 4) \\
+    % 2. Standalone 1D Torus Knot T(2,5) = 5_1 (cinquefoil) and minimal planar diagram
+    K_{2,5} : \SpatialGraph &\coloneqq \TorusKnot(2, 5) \\
+    D_{2,5} &\coloneqq \MinimalCrossing(\PlanarDiagram(K_{2,5}))
+  \end{topodraw}
+
+  \begin{panel}[title={Trefoil $T(2,3) \subset \mathbb{T}^2$}]
+    &\Render[role=context](M) \\
+    &\Render[role=emphasis, tag=torus_knot](\gamma_{2,3}) \\
+    &\Annotate(\gamma_{2,3}, \text{$T(2,3)$})
+  \end{panel}
+
+  \begin{panel}[title={$(3,4)$-Torus Knot $T(3,4) = 8_{19} \subset \mathbb{T}^2$}]
+    &\Render[role=context](M) \\
+    &\Render[role=emphasis, tag=torus_knot](\gamma_{3,4}) \\
+    &\Annotate(\gamma_{3,4}, \text{$T(3,4)$})
+  \end{panel}
+
+  \begin{panel}[title={Cinquefoil $T(2,5) = 5_1$ Planar Diagram}]
+    &\Render[role=primary](D_{2,5}) \\
+    &\Annotate(D_{2,5}, \text{$T(2,5) = 5_1$})
+  \end{panel}
+\end{topofigure}

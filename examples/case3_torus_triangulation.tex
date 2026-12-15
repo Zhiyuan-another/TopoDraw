@@ -1,0 +1,16 @@
+\begin{topodraw}[style=torus_geodesic, stylesheet={./styles/torus_geodesic.style}]
+  % 1. Standard smooth R^3 embedding of the flat torus T^2
+  M &\coloneqq \Embed[layout=standard](\mathbb{T}^2, \mathbb{R}^3) \\
+  % 2. 6-regular 3x6 combinatorial lattice triangulation (V=18, E=54, F=36, chi=0)
+  %    with SL(2,Z) Dehn shear=1 producing helical geodesic families
+  \mathcal{T} &\coloneqq \LatticeTriangulate[m=3, n=6, shear=1, diag=pos](M) \\
+  % 3. Intrinsic geodesic edge relaxation on M
+  \mathcal{T}_{\text{geo}} &\coloneqq \Relax[flow=geodesic](\mathcal{T}) \\
+  % 4. Extract 1-skeleton edges and 0-skeleton vertices
+  E_{\text{mesh}} &\coloneqq \Edges(\mathcal{T}_{\text{geo}}) \\
+  V_{\text{mesh}} &\coloneqq \Vertices(\mathcal{T}_{\text{geo}}) \\
+  % 5. Semantic rendering bindings (zero visual parameters)
+  &\Render[role=primary](M) \\
+  &\Render[role=primary, tag=geodesic_net](E_{\text{mesh}}) \\
+  &\Render[role=emphasis, tag=tri_nodes](V_{\text{mesh}})
+\end{topodraw}

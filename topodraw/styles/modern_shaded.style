@@ -1,0 +1,94 @@
+/* Built-in Preset: Modern Volumetric Vector Shading (Torus Reference Style) */
+@preset modern_shaded {
+  Canvas {
+    background: #FFFFFF;
+    padding: 10pt;
+  }
+
+  Camera {
+    projection: perspective;
+    elevation_bias: 34deg;
+    avoid_tangency_weight: 8.0;
+    handle_symmetry_weight: 6.0;
+  }
+
+  Surface.Shading {
+    model: smooth_phong;
+    base_color: #B7D2F0;
+    highlight_color: #F4F9FF;
+    shadow_color: #3E6FAE;
+    specular_intensity: 0.42;
+    specular_exponent: 18;
+    ambient_occlusion: 0.48;
+    rim_darkening: 0.28;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 1.0;
+  }
+
+  Silhouette:visible {
+    stroke: #1B4074;
+    stroke_width: 2.2pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Boundary:visible {
+    stroke: #1B4074;
+    stroke_width: 2.0pt;
+  }
+
+  Boundary:hidden,
+  Submanifold.Edge:hidden,
+  Submanifold.Curve:hidden,
+  Submanifold.Vertex:hidden {
+    visibility: hidden;
+  }
+
+  Submanifold.Edge:visible,
+  Submanifold.Curve:visible {
+    stroke: #1D4B7A;
+    stroke_width: 0.95pt;
+    line_cap: round;
+    clip_to_silhouette: true;
+  }
+
+  Submanifold.Curve[role=emphasis]:visible {
+    stroke: #0F2B4D;
+    stroke_width: 1.75pt;
+  }
+
+  Submanifold.Vertex:visible {
+    shape: circle;
+    radius: 2.5pt;
+    fill: #132842;
+    halo_color: #FFFFFF;
+    halo_width: 1.4pt;
+    z_layer: foreground;
+    silhouette_clamp: keep_visible;
+  }
+
+  SpatialGraph.Edge:visible {
+    stroke: #1B4074;
+    stroke_width: 1.75pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge:under,
+  PlanarDiagram.Strand:under {
+    gap_width: 5.0pt;
+    gap_color: #FFFFFF;
+  }
+
+  PlanarDiagram.Strand {
+    stroke: #132842;
+    stroke_width: 1.85pt;
+    routing: smooth_bezier;
+  }
+
+  Label {
+    font_size: 10pt;
+    color: #132842;
+    halo_color: #FFFFFF;
+    halo_width: 2.0pt;
+  }
+}

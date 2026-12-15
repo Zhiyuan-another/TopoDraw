@@ -1,0 +1,217 @@
+% =============================================================================
+% topodraw.sty — Dual-Mode LaTeX Package for TopoDraw v1.0
+%   \usepackage[mode=source]{topodraw}  -> Typesets pure math definitions
+%   \usepackage[mode=render]{topodraw}  -> Embeds compiled vector topology figures
+%                                          from .topodraw-cache/ (or --shell-escape)
+% =============================================================================
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{topodraw}[2026/12/15 v1.0 LaTeX-Native Geometric Topology Drawing]
+
+\RequirePackage{amsmath}
+\RequirePackage{amssymb}
+\RequirePackage{mathtools}
+\RequirePackage{xparse}
+\RequirePackage{pgfkeys}
+\RequirePackage{graphicx}
+\RequirePackage{tikz}
+
+% --- Package Options ---------------------------------------------------------
+\newif\iftopodraw@render
+\topodraw@renderfalse
+
+\newif\iftopodraw@infigure
+\topodraw@infigurefalse
+
+\newcounter{topodraw@fig}
+\newcommand{\topodrawcachedir}{.topodraw-cache}
+
+\DeclareOption{mode=source}{\topodraw@renderfalse}
+\DeclareOption{mode=render}{\topodraw@rendertrue}
+\ProcessOptions\relax
+
+% --- Safe Option Rendering Helper (Detokenizes snake_case underscores) -------
+\newcommand{\topodraw@optbadge}[1]{%
+  \if\relax\detokenize{#1}\relax\else
+    _{[\text{\texttt{\scriptsize\detokenize{#1}}}]}%
+  \fi
+}
+
+% --- Canonical Mathematical Operators (Zero TeX Primitive Collisions) --------
+% Note: \Dehn typesets natively as T (classic Farb-Margalit notation)
+\NewDocumentCommand{\Dehn}{O{}}{%
+  T\topodraw@optbadge{#1}%
+}
+\newcommand{\conn}{\mathbin{\#}}
+
+% Helper to declare TopoDraw operators accepting optional [...] option clauses
+\newcommand{\topodraw@declareop}[2]{%
+  \NewDocumentCommand{#1}{O{}}{%
+    \mathop{\mathrm{#2}}\nolimits\topodraw@optbadge{##1}%
+  }%
+}
+
+% 0D/1D/2D primitives & combinatorial builders
+\topodraw@declareop{\Point}{Point}
+\topodraw@declareop{\Points}{Points}
+\topodraw@declareop{\Annulus}{Annulus}
+\topodraw@declareop{\Pants}{Pants}
+\topodraw@declareop{\KleinBottle}{KleinBottle}
+\topodraw@declareop{\MobiusBand}{MobiusBand}
+\topodraw@declareop{\Polygon}{Polygon}
+\topodraw@declareop{\PantsGraph}{PantsGraph}
+
+% Topological surgery & manifold operations
+\topodraw@declareop{\Glue}{Glue}
+\topodraw@declareop{\Cut}{Cut}
+\topodraw@declareop{\CapDisk}{CapDisk}
+\topodraw@declareop{\Puncture}{Puncture}
+\topodraw@declareop{\Surgery}{Surgery}
+
+% Canonical curves & intrinsic geodesic relaxation
+\topodraw@declareop{\Meridian}{Meridian}
+\topodraw@declareop{\Longitude}{Longitude}
+\topodraw@declareop{\Waist}{Waist}
+\topodraw@declareop{\Cuff}{Cuff}
+\topodraw@declareop{\Bridge}{Bridge}
+\topodraw@declareop{\Core}{Core}
+\topodraw@declareop{\Curve}{Curve}
+\topodraw@declareop{\Geodesic}{Geodesic}
+\topodraw@declareop{\Relax}{Relax}
+
+% Triangulations & surface graphs
+\topodraw@declareop{\Triangulate}{Triangulate}
+\topodraw@declareop{\LatticeTriangulate}{LatticeTriangulate}
+\topodraw@declareop{\GeodesicMesh}{GeodesicMesh}
+\topodraw@declareop{\DualGraph}{DualGraph}
+\topodraw@declareop{\SurfaceGraph}{SurfaceGraph}
+\topodraw@declareop{\Vertices}{Vertices}
+\topodraw@declareop{\Edges}{Edges}
+\topodraw@declareop{\Faces}{Faces}
+
+% R^3 realizations, complements & planar diagrams
+\topodraw@declareop{\Embed}{Embed}
+\topodraw@declareop{\Immerse}{Immerse}
+\topodraw@declareop{\SelfInt}{SelfInt}
+\topodraw@declareop{\Spine}{Spine}
+\topodraw@declareop{\DeformationRetract}{DeformationRetract}
+\topodraw@declareop{\PlanarDiagram}{PlanarDiagram}
+\topodraw@declareop{\MinimalCrossing}{MinimalCrossing}
+
+% 1D knots, links, torus knots & Artin braids
+\topodraw@declareop{\Knot}{Knot}
+\topodraw@declareop{\Link}{Link}
+\topodraw@declareop{\TorusKnot}{TorusKnot}
+\topodraw@declareop{\TorusLink}{TorusLink}
+\topodraw@declareop{\Braid}{Braid}
+\topodraw@declareop{\BraidClosure}{BraidClosure}
+\topodraw@declareop{\Mirror}{Mirror}
+
+% Semantic view directives
+\topodraw@declareop{\Render}{Render}
+\topodraw@declareop{\Annotate}{Annotate}
+\topodraw@declareop{\Focus}{Focus}
+\topodraw@declareop{\Export}{Export}
+
+% Type annotation names
+\newcommand{\Manifold}{\mathsf{Manifold}}
+\newcommand{\CurveManifold}{\mathsf{CurveManifold}}
+\newcommand{\Surface}{\mathsf{Surface}}
+\newcommand{\SimpleClosedCurve}{\mathsf{SimpleClosedCurve}}
+\newcommand{\TwoSidedCurve}{\mathsf{TwoSidedCurve}}
+\newcommand{\OneSidedCurve}{\mathsf{OneSidedCurve}}
+\newcommand{\SpatialGraph}{\mathsf{SpatialGraph}}
+\newcommand{\Triangulation}{\mathsf{Triangulation}}
+
+% --- Key-Value Parsing for Environments (title may contain math) -------------
+\def\topodraw@paneltitle{}
+\pgfkeys{
+  /topodraw/.is family, /topodraw,
+  default/.style={title=},
+  title/.code={\def\topodraw@paneltitle{#1}},
+  .unknown/.code={}
+}
+
+% --- Render-Mode Cache Insertion Helper --------------------------------------
+\newwrite\topodraw@srcout
+\newcommand{\topodraw@emitrendered}[3]{%
+  % #1 = env name (topodraw|topofigure), #2 = opt args, #3 = raw body
+  \stepcounter{topodraw@fig}%
+  \edef\topodraw@cachefile{\topodrawcachedir/\jobname-fig\thetopodraw@fig.tex}%
+  \edef\topodraw@srcfile{\topodrawcachedir/\jobname-fig\thetopodraw@fig.src.tex}%
+  \IfFileExists{\topodraw@cachefile}{%
+    \begin{center}%
+      \resizebox{\linewidth}{!}{\input{\topodraw@cachefile}}%
+    \end{center}%
+  }{%
+    % Write verbatim source & try shell-escape compilation via topodrawc
+    \immediate\openout\topodraw@srcout=\topodraw@srcfile
+    \immediate\write\topodraw@srcout{\string\begin{#1}[\detokenize{#2}]}%
+    \immediate\write\topodraw@srcout{\detokenize{#3}}%
+    \immediate\write\topodraw@srcout{\string\end{#1}}%
+    \immediate\closeout\topodraw@srcout
+    \immediate\write18{topodrawc render "\topodraw@srcfile" --format tikz -o "\topodraw@cachefile" --asset-dir "\topodrawcachedir/assets"}%
+    \IfFileExists{\topodraw@cachefile}{%
+      \begin{center}%
+        \resizebox{\linewidth}{!}{\input{\topodraw@cachefile}}%
+      \end{center}%
+    }{%
+      \begin{center}\fbox{\parbox{0.92\linewidth}{\small\textbf{TopoDraw Render Cache Missing:}
+        Run \texttt{topodrawc precompile \jobname.tex} (or compile with \texttt{pdflatex --shell-escape})
+        to generate \texttt{\topodraw@cachefile}.}}\end{center}%
+    }%
+  }%
+}
+
+% --- Environments (Dual Mode: source vs. render) -----------------------------
+\NewDocumentEnvironment{topodraw}{O{} +b}{%
+  \iftopodraw@render
+    \iftopodraw@infigure
+      % Inside topofigure: handled by enclosing topofigure render block
+    \else
+      \topodraw@emitrendered{topodraw}{#1}{#2}%
+    \fi
+  \else
+    \par\medskip\noindent
+    \begin{minipage}{\linewidth}
+      \if\relax\detokenize{#1}\relax\else
+        {\footnotesize\texttt{[topodraw: \detokenize{#1}]}}\par
+      \fi
+      \[\begin{aligned}#2\end{aligned}\]
+    \end{minipage}\par\medskip
+  \fi
+}{}
+
+\newsavebox{\topodraw@figbox}
+\NewDocumentEnvironment{topofigure}{O{} +b}{%
+  \iftopodraw@render
+    \topodraw@infiguretrue
+    \topodraw@emitrendered{topofigure}{#1}{#2}%
+    \topodraw@infigurefalse
+  \else
+    \par\medskip\noindent
+    \begin{lrbox}{\topodraw@figbox}%
+    \begin{minipage}{0.96\linewidth}%
+      \if\relax\detokenize{#1}\relax\else
+        {\footnotesize\texttt{[topofigure: \detokenize{#1}]}}\par\smallskip
+      \fi
+      #2%
+    \end{minipage}%
+    \end{lrbox}%
+    \begin{center}\fbox{\usebox{\topodraw@figbox}}\end{center}\par\medskip
+  \fi
+}{}
+
+\NewDocumentEnvironment{panel}{O{} +b}{%
+  \iftopodraw@render
+    % Handled by enclosing topofigure
+  \else
+    \pgfkeys{/topodraw, default, #1}%
+    \par\smallskip\noindent
+    \ifx\topodraw@paneltitle\empty\else
+      \textbf{Panel: \topodraw@paneltitle}\par
+    \fi
+    \[\begin{aligned}#2\end{aligned}\]
+  \fi
+}{}
+
+\endinput

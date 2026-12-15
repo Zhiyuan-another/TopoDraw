@@ -1,0 +1,160 @@
+/* Built-in Preset: Classic 2.5D HLR Black-and-White Publication Line Art */
+@preset hatcher_bw {
+  Canvas {
+    background: #FFFFFF;
+    padding: 8pt;
+  }
+
+  Camera {
+    projection: orthographic;
+    avoid_tangency_weight: 10.0;
+    min_crossing_angle: 35deg;
+    handle_symmetry_weight: 4.0;
+  }
+
+  Surface.Shading {
+    model: flat;
+    base_color: #FFFFFF;
+    opacity: 1.0;
+  }
+
+  Surface.Shading[role=context] {
+    model: flat;
+    base_color: #FFFFFF;
+    opacity: 0.92;
+  }
+
+  Silhouette:visible {
+    stroke: #000000;
+    stroke_width: 1.4pt;
+    line_join: round;
+  }
+
+  Silhouette[role=context]:visible {
+    stroke: #555555;
+    stroke_width: 0.85pt;
+  }
+
+  Silhouette[role=auxiliary]:visible {
+    stroke: #666666;
+    stroke_width: 0.95pt;
+  }
+
+  Silhouette:hidden {
+    visibility: hidden;
+  }
+
+  Surface.Guide:visible {
+    stroke: #666666;
+    stroke_width: 0.55pt;
+    opacity: 0.55;
+  }
+
+  Surface.Guide:hidden {
+    visibility: hidden;
+  }
+
+  Boundary:visible {
+    stroke: #000000;
+    stroke_width: 1.35pt;
+  }
+
+  Boundary:hidden {
+    stroke: #444444;
+    stroke_width: 0.85pt;
+    dash_array: 3pt, 2.5pt;
+  }
+
+  SelfIntersection:visible {
+    stroke: #000000;
+    stroke_width: 1.25pt;
+    dash_array: 5pt, 2pt;
+  }
+
+  SelfIntersection:hidden {
+    stroke: #555555;
+    stroke_width: 0.85pt;
+    dash_array: 2.5pt, 2.5pt;
+  }
+
+  Submanifold.Curve:visible {
+    stroke: #000000;
+    stroke_width: 1.3pt;
+    line_cap: round;
+  }
+
+  Submanifold.Curve:hidden {
+    stroke: #555555;
+    stroke_width: 0.85pt;
+    dash_array: 3pt, 2.5pt;
+  }
+
+  Submanifold.Edge:visible {
+    stroke: #111111;
+    stroke_width: 1.15pt;
+    line_cap: round;
+  }
+
+  Submanifold.Edge:hidden {
+    stroke: #888888;
+    stroke_width: 0.72pt;
+    dash_array: 3pt, 2.5pt;
+  }
+
+  Submanifold.Vertex:hidden {
+    visibility: hidden;
+  }
+
+  Submanifold.Curve[role=emphasis]:visible {
+    stroke: #000000;
+    stroke_width: 1.9pt;
+  }
+
+  Submanifold.Curve[role=auxiliary]:visible {
+    stroke: #666666;
+    stroke_width: 0.95pt;
+    dash_array: 4pt, 2pt;
+  }
+
+  Submanifold.Curve:under,
+  SpatialGraph.Edge:under,
+  PlanarDiagram.Strand:under {
+    gap_width: 4.5pt;
+    gap_color: #FFFFFF;
+  }
+
+  SpatialGraph.Edge:visible {
+    stroke: #000000;
+    stroke_width: 1.6pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge:hidden {
+    stroke: #444444;
+    stroke_width: 1.1pt;
+    dash_array: 3.5pt, 2.5pt;
+  }
+
+  PlanarDiagram.Strand {
+    stroke: #000000;
+    stroke_width: 1.6pt;
+    routing: smooth_bezier;
+  }
+
+  Submanifold.Vertex,
+  SpatialGraph.Vertex {
+    shape: circle;
+    radius: 2.2pt;
+    fill: #000000;
+    halo_color: #FFFFFF;
+    halo_width: 1.0pt;
+    z_layer: foreground;
+  }
+
+  Label {
+    font_size: 10pt;
+    color: #000000;
+    halo_color: #FFFFFF;
+    halo_width: 1.8pt;
+  }
+}

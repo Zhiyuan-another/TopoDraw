@@ -1,0 +1,182 @@
+// ============================================================================
+// TopoDraw v1.0 — Main Language Grammar (Lark LALR(1) + Contextual Lexer)
+// Zero Left Recursion | Dual-Mode Valid-LaTeX-is-Valid-Topo
+// ============================================================================
+
+start: unit+
+
+?unit: topodraw_block
+     | topofigure_block
+
+topodraw_block: BEGIN_TOPODRAW opt_clause? stmt_list? END_TOPODRAW
+
+topofigure_block: BEGIN_TOPOFIGURE opt_clause? topodraw_block* panel_block+ END_TOPOFIGURE
+
+panel_block: BEGIN_PANEL opt_clause? stmt_list? END_PANEL
+
+// ----------------------------------------------------------------------------
+// Option Clauses (Contextual OPT_MODE: safe for snake_case & braced LaTeX)
+// ----------------------------------------------------------------------------
+
+opt_clause: LSQB opt_list? RSQB
+opt_list: opt_item (COMMA opt_item)* COMMA?
+opt_item: OPT_KEY (EQUALS opt_val)?
+?opt_val: BRACED_TEXT -> opt_braced
+        | OPT_ATOM    -> opt_atom
+
+// ----------------------------------------------------------------------------
+// Statements
+// ----------------------------------------------------------------------------
+
+stmt_list: stmt (STMT_SEP stmt)* STMT_SEP?
+
+?stmt: directive_stmt
+     | binding_stmt
+
+directive_stmt: VIEW_MACRO opt_clause? LPAR arg_list? RPAR
+
+binding_stmt: lvalue type_annot? ASSIGN expr
+
+lvalue: IDENT_BASE lvalue_suffix?
+
+lvalue_suffix: primes (UNDERSCORE script_arg)? -> suffix_prime_first
+             | UNDERSCORE script_arg primes?   -> suffix_sub_first
+
+primes: PRIME+
+
+type_annot: TYPE_COLON type_expr
+
+type_expr: TYPE_MACRO (LANGLE type_arg_list RANGLE | LPAR type_arg_list RPAR)?
+type_arg_list: type_arg (COMMA type_arg)*
+?type_arg: type_expr
+         | expr
+
+// ----------------------------------------------------------------------------
+// Expressions (Strict Precedence Climbing, Zero Left Recursion)
+// Lowest -> Highest:
+//   \sim < \setminus < \#,\sqcup < \times < \circ < Unary < Postfix < Primary
+// ----------------------------------------------------------------------------
+
+?expr: equiv_expr
+
+?equiv_expr: diff_expr
+           | equiv_expr OP_EQUIV diff_expr -> binop_equiv
+
+?diff_expr: sum_expr
+          | diff_expr OP_SETMINUS sum_expr -> binop_setminus
+
+?sum_expr: prod_expr
+         | sum_expr OP_CONN prod_expr      -> binop_conn
+         | sum_expr OP_DISJOINT prod_expr  -> binop_disjoint
+
+?prod_expr: comp_expr
+          | prod_expr OP_TIMES comp_expr   -> binop_times
+
+?comp_expr: unary_expr
+          | comp_expr OP_COMPOSE unary_expr -> binop_compose
+
+?unary_expr: MINUS unary_expr                         -> unary_neg
+           | KW_PARTIAL UNDERSCORE script_arg unary_expr -> unary_partial_idx
+           | KW_PARTIAL unary_expr                    -> unary_partial
+           | postfix_expr
+
+?postfix_expr: primary
+             | postfix_expr UNDERSCORE script_arg     -> post_sub
+             | postfix_expr CARET script_arg          -> post_sup
+             | postfix_expr PRIME                     -> post_prime
+             | postfix_expr LPAR arg_list? RPAR       -> post_call
+             | postfix_expr LANGLE arg_list RANGLE    -> post_angle_call
+
+?primary: OP_MACRO opt_clause?      -> prim_op
+        | BB_SYMBOL                 -> prim_bb
+        | SIGMA_SYMBOL              -> prim_sigma
+        | IDENT_BASE                -> prim_ident
+        | NUMBER                    -> prim_number
+        | TEXT_LIT                  -> prim_text
+        | LSET arg_list? RSET       -> prim_set
+        | LANGLE arg_list RANGLE    -> prim_tuple
+        | LSQB expr COMMA expr RSQB -> prim_interval
+        | LPAR expr RPAR            -> prim_paren
+
+arg_list: expr (COMMA expr)*
+
+script_arg: LBRACE arg_list RBRACE  -> script_braced
+          | SINGLE_SCRIPT_ATOM      -> script_atom
+
+// ----------------------------------------------------------------------------
+// Lexical Terminals (Carefully Ordered Priorities for Contextual LALR(1))
+// ----------------------------------------------------------------------------
+
+BEGIN_TOPODRAW.5:   /\\begin\{topodraw\}/
+END_TOPODRAW.5:     /\\end\{topodraw\}/
+BEGIN_TOPOFIGURE.5: /\\begin\{topofigure\}/
+END_TOPOFIGURE.5:   /\\end\{topofigure\}/
+BEGIN_PANEL.5:      /\\begin\{panel\}/
+END_PANEL.5:        /\\end\{panel\}/
+
+STMT_SEP.4:         /\\\\|;/
+ASSIGN.4:           /\\coloneqq(?![A-Za-z])|:=/
+TYPE_COLON.3:       /\\in(?![A-Za-z])|:/
+OP_EQUIV.3:         /\\sim(?![A-Za-z])/
+OP_SETMINUS.3:      /\\setminus(?![A-Za-z])/
+OP_CONN.3:          /\\#|\\conn(?![A-Za-z])/
+OP_DISJOINT.3:      /\\(?:sqcup|amalg)(?![A-Za-z])/
+OP_TIMES.3:         /\\times(?![A-Za-z])/
+OP_COMPOSE.3:       /\\circ(?![A-Za-z])/
+KW_PARTIAL.3:       /\\partial(?![A-Za-z])/
+
+LSET.4:             /\\\{/
+RSET.4:             /\\\}/
+LANGLE.4:           /\\langle(?![A-Za-z])/
+RANGLE.4:           /\\rangle(?![A-Za-z])/
+
+// Blackboard-bold manifold / space bases (RP variants matched before R)
+BB_SYMBOL.5: /\\mathbb\{R\}\\mathrm\{P\}|\\mathbb\{RP\}|\\mathbb\{R\}P(?![A-Za-z])|\\mathbb\{[RSTDBIKM]\}/
+SIGMA_SYMBOL.4: /\\Sigma(?![A-Za-z])/
+
+// Built-in Topological Operators (sorted longest-first with word boundary)
+OP_MACRO.4: /\\(?:LatticeTriangulate|DeformationRetract|MinimalCrossing|PlanarDiagram|BraidClosure|GeodesicMesh|SurfaceGraph|KleinBottle|Triangulate|MobiusBand|PantsGraph|DualGraph|TorusKnot|TorusLink|Longitude|Meridian|Puncture|Geodesic|Vertices|CapDisk|Annulus|Immerse|Polygon|Surgery|SelfInt|Bridge|Mirror|Points|Braid|Embed|Edges|Faces|Pants|Point|Relax|Spine|Waist|Curve|Core|Cuff|Dehn|Glue|Knot|Link|Cut)(?![A-Za-z])/
+
+// Semantic View Directives
+VIEW_MACRO.4: /\\(?:Annotate|Render|Export|Focus)(?![A-Za-z])/
+
+// Static Type Annotation Names
+TYPE_MACRO.4: /\\(?:SimpleClosedCurve|TwoSidedCurve|OneSidedCurve|CurveManifold|Triangulation|SpatialGraph|Manifold|Surface)(?![A-Za-z])/
+
+// Text / mathrm labels (supports up to 3 levels of nested braces)
+TEXT_LIT.4: /\\(?:text|mathrm)\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/
+
+// Math Identifiers: \mathcal{X}, \mathscr{X}, \mathfrak{X}, Greek macros, single Latin letter
+IDENT_BASE.3: /\\(?:mathcal|mathscr)\{[A-Z]\}|\\mathfrak\{[A-Za-z]\}|\\(?:varepsilon|vartheta|upsilon|Upsilon|epsilon|lambda|Lambda|varphi|alpha|gamma|Gamma|delta|Delta|theta|Theta|kappa|omega|Omega|sigma|beta|zeta|iota|phi|Phi|psi|Psi|chi|eta|tau|rho|mu|nu|xi|Xi|pi|Pi)(?![A-Za-z])|[A-Za-z]/
+
+// Unbraced single-token subscript/superscript atom (enforces LaTeX rule)
+SINGLE_SCRIPT_ATOM.2: /\\(?:varepsilon|vartheta|upsilon|Upsilon|epsilon|lambda|Lambda|varphi|alpha|gamma|Gamma|delta|Delta|theta|Theta|kappa|omega|Omega|sigma|beta|zeta|iota|phi|Phi|psi|Psi|chi|eta|tau|rho|mu|nu|xi|Xi|pi|Pi)(?![A-Za-z])|[A-Za-z0-9]/
+
+NUMBER.2: /[0-9]+(?:\.[0-9]+)?/
+
+// OPT_MODE Terminals (only active inside [...])
+OPT_KEY.2:      /[A-Za-z][A-Za-z0-9_-]*/
+OPT_ATOM.1:     /-?[A-Za-z0-9_.\/-]+/
+BRACED_TEXT.3:  /\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/
+
+// Punctuation
+LPAR:       "("
+RPAR:       ")"
+LSQB:       "["
+RSQB:       "]"
+LBRACE:     "{"
+RBRACE:     "}"
+COMMA:      ","
+EQUALS:     "="
+UNDERSCORE: "_"
+CARET:      "^"
+PRIME:      "'"
+MINUS:      "-"
+
+// Trivia: whitespace, LaTeX alignment tab '&', LaTeX line comments '% ...'
+COMMENT: /%[^\r\n]*/
+ALIGN_TAB: "&"
+%import common.WS
+%ignore WS
+%ignore ALIGN_TAB
+%ignore COMMENT

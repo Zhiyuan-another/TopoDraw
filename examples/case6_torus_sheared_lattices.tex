@@ -1,0 +1,34 @@
+\begin{topofigure}[layout=1x2, style=modern_shaded, stylesheet={./styles/torus_geodesic.style}]
+  \begin{topodraw}
+    % 1. Shared smoothly embedded flat torus in R^3
+    M &\coloneqq \Embed[layout=standard](\mathbb{T}^2, \mathbb{R}^3) \\
+    % 2. High-shear 4x8 6-regular lattice (V=32, E=96, F=64, period matrix [[1,2],[0,1]])
+    \mathcal{T}_1 : \Triangulation &\coloneqq \LatticeTriangulate[m=4, n=8, shear=2, diag=pos](M) \\
+    \mathcal{T}_{1}' &\coloneqq \GeodesicMesh(\mathcal{T}_1) \\
+    F_1 &\coloneqq \Faces(\mathcal{T}_{1}') \\
+    E_1 &\coloneqq \Edges(\mathcal{T}_{1}') \\
+    V_1 &\coloneqq \Vertices(\mathcal{T}_{1}') \\
+    % 3. Negative-shear 3x5 6-regular lattice (V=15, E=45, F=30, period matrix [[1,-1],[0,1]])
+    \mathcal{T}_2 : \Triangulation &\coloneqq \LatticeTriangulate[m=3, n=5, shear=-1, diag=neg](M) \\
+    \mathcal{T}_{2}' &\coloneqq \Relax[flow=geodesic](\mathcal{T}_2) \\
+    E_2 &\coloneqq \Edges(\mathcal{T}_{2}') \\
+    V_2 &\coloneqq \Vertices(\mathcal{T}_{2}')
+  \end{topodraw}
+
+  \begin{panel}[title={High-Shear $4 \times 8$ Lattice ($\mathrm{shear}=2$, Shaded)}, style=modern_shaded]
+    &\Render[role=context](M) \\
+    &\Render[role=auxiliary, tag=tri_faces](F_1) \\
+    &\Render[role=primary, tag=geodesic_net](E_1) \\
+    &\Render[role=emphasis, tag=tri_nodes](V_1) \\
+    &\Focus(E_1) \\
+    &\Annotate(E_1, \text{$4 \times 8$, $s = 2$})
+  \end{panel}
+
+  \begin{panel}[title={Negative-Shear $3 \times 5$ Lattice ($\mathrm{shear}=-1$, Hatcher B/W)}, style=hatcher_bw]
+    &\Render[role=context](M) \\
+    &\Render[role=primary, tag=geodesic_net](E_2) \\
+    &\Render[role=emphasis, tag=tri_nodes](V_2) \\
+    &\Focus(E_2) \\
+    &\Annotate(E_2, \text{$3 \times 5$, $s = -1$})
+  \end{panel}
+\end{topofigure}
