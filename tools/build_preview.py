@@ -1,7 +1,7 @@
-"""Build the TopoDraw v1.0 Stage-1 Visual Workbench (preview/index.html).
+"""Build the TopoDraw v1.1 Visual Workbench (preview/index.html).
 
 Compiles all example .tex files through:
-  1. TopoDraw Stage-1 front-end compiler (parser -> static type checker -> TIR v1.0 JSON)
+  1. TopoDraw Stage-1 front-end compiler (parser -> static type checker -> TIR v1.1 JSON)
   2. LaTeX `mode=source` compilation (pdflatex -> tightly cropped PNGs + full demo_source_mode.pdf)
   3. Curated Stage-1 static error diagnostics (E101 - E301)
 
@@ -247,7 +247,7 @@ ERROR_DEMOS: List[Dict[str, str]] = [
     {
         "title": "禁止裸 T_α 简写 (E104)",
         "expected": "E104",
-        "note": "v1.0 强制写作 \\Dehn_{\\alpha}(\\beta)，但在 mode=source 中仍原样排版为 T_α(β)",
+        "note": "v1.1 强制写作 \\Dehn_{\\alpha}(\\beta)，但在 mode=source 中仍原样排版为 T_α(β)",
         "code": (
             "\\begin{topodraw}\n"
             "  S \\coloneqq \\Sigma_{2,1} \\\\\n"

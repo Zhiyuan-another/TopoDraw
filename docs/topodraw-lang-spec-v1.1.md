@@ -1,6 +1,6 @@
-# TopoDraw Language Specification (v1.0)
+# TopoDraw Language Specification (v1.1)
 
-> **Document Status**: Normative Engineering Specification (v1.0-final)  
+> **Document Status**: Normative Engineering Specification (v1.1-final)  
 > **Reference Implementation Stack**: Python 3.11+ & Lark (`parser="lalr", lexer="contextual"`)  
 > **Target Audience**: Parser Engineers (Python + Lark), Static Analyzer & IR Lowering Engineers, Geometric Realization & HLR/Vector Rendering Backend Engineers  
 > **Core Principle**: *Valid-LaTeX-is-Valid-Topo* — Topology, Geometry, and Style strictly decoupled across a three-stage compiler pipeline.
@@ -25,7 +25,7 @@ flowchart LR
     end
 
     subgraph IR["Contract Boundary: Zero-3D Topological IR"]
-        TIR["Topological IR (TIR v1.0)\nPantsGraph / Sign-HalfEdge /\nDehn-Thurston / PD-Code / ImmersionRef"]
+        TIR["Topological IR (TIR v1.1)\nPantsGraph / Sign-HalfEdge / CWComplex /\nDehn-Thurston / PD-Code / ImmersionRef"]
     end
 
     subgraph L2["Stage 2: Geometric Realization Layer"]
@@ -36,7 +36,7 @@ flowchart LR
     end
 
     subgraph L3["Stage 3: Style & Projection Layer"]
-        STYLE[".style Stylesheet\n(hatcher_bw / modern_shaded)"]
+        STYLE[".style Stylesheet\n(modern_shaded / immersion_xray / hatcher_bw)"]
         FEAT["Feature Extractor:\nSilhouettes / Boundaries /\nSelfInt / Submanifolds"]
         HLR["2.5D HLR Occlusion,\nWhite-Gap & Shading Engine"]
         OUT["Publication Vector Output\n(SVG / PDF / TikZ)"]
@@ -79,13 +79,14 @@ TopoDraw 词法分析器采用**双态上下文词法（Dual-Mode Contextual Lex
 | **环境定界符** | `\begin{topodraw}`, `\end{topodraw}`, `\begin{topofigure}`, `\end{topofigure}`, `\begin{panel}`, `\end{panel}` | 数学对齐块 / 多面板图表容器 |
 | **空间与流形符号 (`BB_SYMBOL` / `SIGMA_SYMBOL`)** | `\mathbb{R}`, `\mathbb{S}`, `\mathbb{T}`, `\mathbb{D}`, `\mathbb{B}`, `\mathbb{I}`, `\mathbb{K}`, `\mathbb{M}`, `\mathbb{R}P` (及 `\mathbb{RP}`, `\mathbb{R}\mathrm{P}`), `\Sigma` | 原生 `amssymb` / `amsmath` 排版 |
 | **流形原语宏 (`OP_MACRO`)** | `\Point`, `\Points`, `\Annulus`, `\Pants`, `\KleinBottle`, `\MobiusBand`, `\Polygon`, `\PantsGraph` | `\operatorname{...}` |
-| **拓扑手术与构造宏 (`OP_MACRO`)** | `\Glue`, `\Cut`, `\CapDisk`, `\Puncture`, `\Surgery` | `\operatorname{...}` |
-| **曲线与映射类宏 (`OP_MACRO`)** | `\Meridian`, `\Longitude`, `\Waist`, `\Cuff`, `\Bridge`, `\Core`, `\Curve`, `\Dehn`, `\Geodesic`, `\Relax` | `\Dehn` $\mapsto T$；其余 `\operatorname{...}` |
+| **拓扑手术、CW 与覆叠宏 (`OP_MACRO`)** | `\Glue`, `\Cut`, `\CapDisk`, `\Puncture`, `\Surgery`, `\Attach`, `\Quotient`, `\Cover`, `\Lift` | `\operatorname{...}` |
+| **曲线与映射类宏 (`OP_MACRO`)** | `\Meridian`, `\MeridianDisk`, `\Longitude`, `\Equator`, `\Waist`, `\Cuff`, `\Bridge`, `\Core`, `\Curve`, `\Dehn`, `\Geodesic`, `\Relax` | `\Dehn` $\mapsto T$；其余 `\operatorname{...}` |
+| **一维纽结、环链与辫宏 (`OP_MACRO`)** | `\Knot`, `\Link`, `\TorusKnot`, `\TorusLink`, `\Braid`, `\BraidClosure`, `\Mirror` | `\operatorname{...}` |
 | **剖分与曲面图宏 (`OP_MACRO`)** | `\Triangulate`, `\LatticeTriangulate`, `\GeodesicMesh`, `\DualGraph`, `\SurfaceGraph`, `\Vertices`, `\Edges`, `\Faces` | `\operatorname{...}` |
 | **三维实现与补空间宏 (`OP_MACRO`)** | `\Embed`, `\Immerse`, `\SelfInt`, `\Spine`, `\DeformationRetract`, `\PlanarDiagram`, `\MinimalCrossing` | `\operatorname{...}` |
-| **视图与语义指令 (`VIEW_MACRO`)** | `\Render`, `\Annotate`, `\Focus`, `\Export` | `\operatorname{...}` (附可选 `[...]` 标注) |
-| **类型名称宏 (`TYPE_MACRO`)** | `\Manifold`, `\Surface`, `\SimpleClosedCurve`, `\TwoSidedCurve`, `\OneSidedCurve`, `\SpatialGraph`, `\Triangulation` | `\mathsf{...}` |
-| **二元 / 前缀运算符** | `\coloneqq`, `:=`, `\#`, `\conn`, `\setminus`, `\sqcup`, `\amalg`, `\times`, `\circ`, `\partial`, `\sim`, `\in`, `\subset` | 原生 `amsmath` / `mathtools` 符号 |
+| **视图与语义指令 (`VIEW_MACRO`)** | `\Render`, `\Annotate`, `\Focus`, `\Export`, `\Arrow` | `\operatorname{...}` (附可选 `[...]` 标注) |
+| **类型名称宏 (`TYPE_MACRO`)** | `\Manifold`, `\CWComplex`, `\CurveManifold`, `\Surface`, `\SimpleClosedCurve`, `\TwoSidedCurve`, `\OneSidedCurve`, `\SpatialGraph`, `\Triangulation` | `\mathsf{...}` |
+| **二元 / 前缀运算符** | `\coloneqq`, `:=`, `\#`, `\conn`, `\setminus`, `\sqcup`, `\amalg`, `\vee`, `\times`, `\circ`, `\partial`, `\sim`, `\in`, `\subset` | 原生 `amsmath` / `mathtools` 符号 |
 
 ### 2.2 LaTeX 符号归一化映射表
 
@@ -97,6 +98,7 @@ TopoDraw 词法分析器采用**双态上下文词法（Dual-Mode Contextual Lex
 | `\#`, `\conn` | `OP_CONN` | 流形连通和 (Connected Sum) |
 | `\setminus` | `OP_SETMINUS` | 补空间 / 集合差（**禁止**裸 `\`） |
 | `\sqcup`, `\amalg` | `OP_DISJOINT` | 流形不交并 (Disjoint Union) |
+| `\vee` | `OP_WEDGE` | 带基点空间的楔和 (Wedge Sum，输出 `CWComplex`) |
 | `\times` | `OP_TIMES` | 笛卡尔乘积流形 |
 | `\circ` | `OP_COMPOSE` | 映射类复合 |
 | `\partial` | `KW_PARTIAL` | 边界提取算子 |
@@ -119,7 +121,7 @@ TopoDraw 词法分析器采用**双态上下文词法（Dual-Mode Contextual Lex
 - **基础标识符 (`IDENT_BASE`)**：
   1. 单拉丁字母：`[A-Za-z]`（如 `S`, `K`, `U`, `G`, `N`, `T`, `a`, `b`）
   2. 小写/大写希腊字母宏：`\alpha`, `\beta`, `\gamma`, `\delta`, `\epsilon`, `\varepsilon`, `\zeta`, `\eta`, `\theta`, `\vartheta`, `\iota`, `\kappa`, `\lambda`, `\mu`, `\nu`, `\xi`, `\pi`, `\rho`, `\sigma`, `\tau`, `\upsilon`, `\phi`, `\varphi`, `\chi`, `\psi`, `\omega`, `\Gamma`, `\Delta`, `\Theta`, `\Lambda`, `\Xi`, `\Pi`, `\Upsilon`, `\Phi`, `\Psi`, `\Omega`（注意 `\Sigma` 专用于曲面族 $\Sigma_{g,b}$）
-  3. 花体/手写体单字母宏：`\mathcal{[A-Z]}`、`\mathscr{[A-Z]}`、`\mathfrak{[A-Za-z]}`（如 `\mathcal{T}`、`\mathcal{P}`）
+  3. 花体/手写体及修饰单字母宏：`\mathcal{[A-Z]}`、`\mathscr{[A-Z]}`、`\mathfrak{[A-Za-z]}`、`\widetilde{[A-Za-z]}`、`\widehat{[A-Za-z]}`、`\tilde{[A-Za-z]}`、`\bar{[A-Za-z]}`（如 `\mathcal{T}`、`\mathcal{P}`、`\widetilde{S}`）
 - **撇号 (`PRIME`)**：允许 0 个或多个 `'`（如 `S'`, `\beta''`, `\alpha_1'`），遵循 LaTeX 规则：带撇号标识符若要加幂次上标必须加括号 `(\beta')^2`，禁止 `\beta'^2`（避免 TeX `! Double superscript` 错误）。
 - **下标与 Canonical SymbolKey 归一化**：
   - 支持单原子下标（`a_1`, `\alpha_i`, `S_2`）或花括号复合下标（`G_{\text{flat}}`, `K_{\text{imm}}`, `\mathcal{T}_{\text{geo}}`, `\alpha_{1,2}`）。
@@ -134,7 +136,7 @@ TopoDraw 词法分析器采用**双态上下文词法（Dual-Mode Contextual Lex
    - **契约 A（禁用裸保留字符）**：绝不使用裸 `#`（改用 `\#` 或 `\conn`）、裸 `\`（改用 `\setminus`）、裸 `{}` 作集合或代码块（集合用 `\{ ... \}`，作用域用 `\begin{...} ... \end{...}`）。
    - **契约 B（`[...]` 选项下划线免疫）**：在 `\begin{topodraw}[style=modern_shaded]` 或 `\Immerse[model=figure_8](K, \mathbb{R}^3)` 中，`snake_case` 选项值包含 `_`。在 `topodraw.sty` 中，所有环境及 `OP_MACRO` / `VIEW_MACRO` 均通过 `xparse` (`\NewDocumentCommand` / `\NewDocumentEnvironment`) + `l3keys`/`pgfkeys` 捕获 `[...]` 可选参数，并在 `mode=source` 渲染选项标签时经 `\texttt{\detokenize{#1}}` 脱敏输出，彻底杜绝文本模式 `! Missing $ inserted` 与数学模式误下标。
    - **契约 C（`mode=render` 原文摘取，零宏展开污染）**：`mode=render` 模式下，`topodraw.sty` 使用 `verbatim`/LaTeX3 `filecontents`-style 原始字符流捕获环境体（不触发 TeX 宏展开），直接原样送入 `topodrawc` 词法分析器；`topodrawc` 也不允许用户在 `topodraw` 块内定义任意 `\newcommand` 动态宏（保持静态可解析性）。
-   - **契约 D（Dehn Twist 唯一规范写法 `\Dehn_{\alpha}(\beta)`）**：为彻底消除与用户变量 `T`（如三角剖分、环面或变换名）的歧义，v1.0 强制统一写作 `\Dehn_{\alpha}(\beta)`（带幂次 `\Dehn_{\alpha}^{k}(\beta)`，不接受裸 `T_{\alpha}(\beta)` 简写）。在 `topodraw.sty` 的 `mode=source` 中，`\Dehn` 定义为 `\NewDocumentCommand{\Dehn}{O{}}{T...}`，因此在最终 LaTeX 论文中仍原生排版为经典记号 $T_{\alpha}(\beta)$。
+   - **契约 D（Dehn Twist 唯一规范写法 `\Dehn_{\alpha}(\beta)`）**：为彻底消除与用户变量 `T`（如三角剖分、环面或变换名）的歧义，v1.1 继续强制统一写作 `\Dehn_{\alpha}(\beta)`（带幂次 `\Dehn_{\alpha}^{k}(\beta)`，不接受裸 `T_{\alpha}(\beta)` 简写）。在 `topodraw.sty` 的 `mode=source` 中，`\Dehn` 定义为 `\NewDocumentCommand{\Dehn}{O{}}{T...}`，因此在最终 LaTeX 论文中仍原生排版为经典记号 $T_{\alpha}(\beta)$。
    - **契约 E（平衡花括号透传）**：`BRACED_TEXT`（用于 `title={...}`）与 `TEXT_LIT`（`\text{...}`）采用括号深度计数器词法扫描，内部允许任意合法 LaTeX 数学片段（如 `title={Immersion $K \looparrowright \mathbb{R}^3$}`），词法器将其整体封装为不透明展示字符串，交给排版后端原样交由 TeX/MathJax/Typst 渲染标签。
 
 ---
@@ -510,7 +512,7 @@ $$\frac{\Gamma \vdash G : \mathrm{SpatialGraph} \quad G.\text{ambient} \in \{\ma
 | **`E101`** | `ForbiddenBareBackslash` | `R^3 \ K` | 禁止裸 `\`，请使用 `\setminus` |
 | **`E102`** | `UnbracedMultiCharScript` | `a_10` 或 `\Sigma_2,1` | 多字符上下标必须用 `{...}` 包裹，以符合 LaTeX 语法 |
 | **`E103`** | `DoubleSuperscript` | `\beta'^2` | 带撇号标识符直接接 `^` 在 LaTeX 中非法，请写作 `(\beta')^2` |
-| **`E104`** | `UnsupportedDehnShorthand` | 未定义函数/变量 `T` 时写 `T_{\alpha}(\beta)` | v1.0 统一使用 `\Dehn_{\alpha}(\beta)` 表示 Dehn twist（其在 LaTeX `mode=source` 下自动排版为 $T_{\alpha}(\beta)$），避免与用户变量 `T` 冲突 |
+| **`E104`** | `UnsupportedDehnShorthand` | 未定义函数/变量 `T` 时写 `T_{\alpha}(\beta)` | v1.1 统一使用 `\Dehn_{\alpha}(\beta)` 表示 Dehn twist（其在 LaTeX `mode=source` 下自动排版为 $T_{\alpha}(\beta)$），避免与用户变量 `T` 冲突 |
 | **`E201`** | `InvalidDehnTwistAxis` | 对莫比乌斯带核心曲线 `\Core(\mathbb{M})` 或自交曲线做 Dehn twist | Dehn twist 的轴曲线必须是**简单、闭合、双侧曲线** (`TwoSidedCurve`)；当前曲线 `sidedness=OneSided`（正则邻域为莫比乌斯带而非环面）或 `simple=false` |
 | **`E202`** | `AmbientMismatch` | `\alpha \subset S_1`, `\beta \subset S_2`, 执行 `T_\alpha(\beta)` | 曲线所在宿主曲面不一致 (`S_1 != S_2`) |
 | **`E203`** | `NonEmbeddableClosedSurface` | `\Embed(\KleinBottle, \mathbb{R}^3)` 或 `\Embed(\mathbb{R}P^2, \mathbb{R}^3)` | 闭不可定向曲面无法嵌入 $\mathbb{R}^3$（Alexander 对偶定理），请改用 `\Immerse[model=bottle\|figure_8]` 或 `\Immerse[model=boys_surface\|cross_cap]` |
@@ -521,6 +523,9 @@ $$\frac{\Gamma \vdash G : \mathrm{SpatialGraph} \quad G.\text{ambient} \in \{\ma
 | **`E208`** | `InvalidPolygonWord` | `\Polygon\langle a, a, a \rangle` 或 `\Polygon\langle a^2, b \rangle` | 多边形边标签出现次数 $> 2$（非 2-流形分枝奇点）或幂次非 $\pm 1$ |
 | **`E209`** | `InvalidTriangulationTopology` | 自定义面表存在非流形边（邻接面 $> 2$）、顶点 Link 非单圈或 $V-E+F \neq \chi(S)$ | 三角剖分未通过局部欧氏 Link 与 Euler 示性数校验 |
 | **`E210`** | `AbstractGraphPlanarProjection` | 对未嵌入 $\mathbb{R}^3$ 的抽象图调用 `\PlanarDiagram` | `\PlanarDiagram` 要求 `SpatialGraph`（含三维上下交叉拓扑） |
+| **`E211`** | `InvalidBraidWord` | `\Braid[strands=3]\langle \sigma_1, \sigma_3^{-1} \rangle` | Artin 辫群 $B_n$ 仅允许生成元下标 $1 \le i \le n-1$ |
+| **`E212`** | `NonCoprimeTorusKnot` / `ComponentCountMismatch` | `\TorusKnot(2, 4)` 或 `\Link` 与分量数不匹配 | `\TorusKnot(p, q)` 要求 $\gcd(|p|, |q|) = 1$（否则改用 `\TorusLink`），且环链分量数须与声明一致 |
+| **`E213`** | `IncompatibleDeformationRetract` | 对 Hopf 链补空间声明 `\DeformationRetract(U, \mathbb{S}^1 \vee \mathbb{S}^1 \vee \mathbb{S}^2 \vee \mathbb{S}^2)` | 目标 CW 复形同伦型与给定三维补空间不兼容 |
 | **`E301`** | `StyleLeakageInTopology` | 在 `topodraw` 块中出现 `color=...`、`stroke_width=...`、`camera=...` | 拓扑构造层严禁视觉参数，请移至独立 `.style` 文件 |
 
 ---
@@ -585,10 +590,13 @@ $$\frac{\Gamma \vdash G : \mathrm{SpatialGraph} \quad G.\text{ambient} \in \{\ma
 | 语法原语 | 类型签名 | 拓扑语义说明 |
 | :--- | :--- | :--- |
 | `\Embed[layout=standard\|linear\|symmetric](M, \mathbb{R}^3)` | `EmbeddedManifold<2, R3>` | 可定向曲面或带边不可定向曲面（如 $\mathbb{M}$）的标准三维嵌入 |
-| `\Immerse[model=...](M, \mathbb{R}^3)` | `ImmersedManifold<2, R3>` | 一般位置沉浸模板（v1.0 内置模板）：克莱因瓶支持 `bottle` / `figure_8` / `lawson`；$\mathbb{R}P^2$ 支持 `boys_surface` / `cross_cap` / `roman_surface`（一般 $N_{k,b}$ 交叉帽拼接沉浸留待 v1.1+ 扩展） |
+| `\Immerse[model=...](M, \mathbb{R}^3)` | `ImmersedManifold<2, R3>` | 一般位置沉浸模板（v1.1 内置模板）：克莱因瓶支持 `bottle` / `figure_8` / `lawson`；$\mathbb{R}P^2$ 支持 `boys_surface` / `cross_cap` / `roman_surface`（一般 $N_{k,b}$ 交叉帽拼接沉浸留待后续扩展） |
 | `\SelfInt(M_{\text{imm}})` | `SpatialGraph` (`Submanifold<1, M_imm>`) | 显式提取沉浸曲面的自交轨迹（双点曲线及 Boy's surface 三重点） |
 | `\mathbb{R}^3 \setminus X` | `Open3Manifold` | 已实现流形或空间图在 $\mathbb{R}^3$ 中的补空间 |
-| `\Spine(U)` (别名 `\DeformationRetract(U)`) | `SpatialGraph` | 提取三维开流形 $U$ 的规范 1 维形变收缩空间图（保留纽结/环链结构） |
+| `\Spine(U)` / `\DeformationRetract(U[, target])` | `SpatialGraph` 或 `CWComplex` | 提取三维开流形 $U$ 的规范 1 维形变收缩空间图，或验证并构造向目标 CW 复形 `target` 的形变收缩（不匹配触发 `E213`） |
+| `\Cover[sheets=n](S, C)` / `\Lift(\widetilde{S}, C, i)` | `OrientableSurface` / `TwoSidedCurve` | 构造 $n$-叶循环覆叠空间（按 Riemann–Hurwitz 自动推导 $g = 1 + n(g_0 - 1)$）并提取第 $i$ 条原像提升曲线 |
+| `\Attach(X, e)` / `\Quotient(X, A)` / `X \vee Y` | `CWComplex` | 胞腔粘接（支持 `\MeridianDisk` 经圆盘与 1-胞腔弧）、子复形压扁商空间与楔和（全程自动验证欧拉示性数 $\chi$） |
+| `\Knot`, `\Link`, `\TorusKnot`, `\TorusLink`, `\Braid`, `\BraidClosure`, `\Mirror` | `Knot` / `Link` / `Braid` | 一维纽结、多分量环链、环面结/链、Artin 辫群词、Alexander 闭辫及镜像对称 |
 | `\PlanarDiagram(G)` | `PlanarDiagram` | 将 `SpatialGraph` 降维编码为带上下交叉符号的平面图（PD Code + 旋转系统） |
 | `\MinimalCrossing(D)` | `PlanarDiagram` | 对 `PlanarDiagram` 执行 Reidemeister I–V 化简搜索最小交叉数平面图 |
 
@@ -596,38 +604,44 @@ $$\frac{\Gamma \vdash G : \mathrm{SpatialGraph} \quad G.\text{ambient} \in \{\ma
 
 | 指令 | 语义参数（零视觉数值） | 说明 |
 | :--- | :--- | :--- |
-| `\Render[role=..., tag=...](x_1, \dots)` | `role`: `primary \| context \| emphasis \| auxiliary`<br>`tag`: 任意语义标签（供 `.style` 的 `[tag=...]` 匹配） | 声明对象在当前面板中的语义层级与参与渲染 |
-| `\Annotate[pos=auto](x, \text{...})` | `pos`: `auto \| along \| vertex` | 为拓扑对象绑定 LaTeX 数学标注文本，具体摆放由布局层无遮挡求解 |
+| `\Render[role=..., tag=...](x_1, \dots)` | `role`: `primary \| context \| emphasis \| auxiliary \| shell`<br>`tag`: 任意语义标签（供 `.style` 的 `[tag=...]` 匹配） | 声明对象在当前面板中的语义层级与参与渲染 |
+| `\Annotate[pos=auto, component=i](x, \text{...})` | `pos`: `auto \| along \| vertex`<br>`component`: 1-indexed 分量编号 | 为拓扑对象或指定分量绑定 LaTeX 数学标注文本，具体摆放由布局层无遮挡求解 |
 | `\Focus(x)` | — | 提示自动相机优化器优先保证对象 `x` 的轮廓清晰度与非偶然相切 |
+| `\Arrow(A, B[, \text{...}])` | — | 在多面板 `topofigure` 中声明从包含对象 `A` 的面板指向包含对象 `B` 的面板的映射/同伦箭头 |
 
 ---
 
 ## 6. AST $\to$ Topological IR 降级规范 (Lowering Specification)
 
-Topological IR（简称 **TIR v1.0**）是前端与几何实现层之间的**唯一二进制/JSON 契约**。核心不变量：**TIR 中严禁出现任何 3D 欧氏坐标 $(x, y, z)$ 或像素/颜色信息**。
+Topological IR（简称 **TIR v1.1**）是前端与几何实现层之间的**唯一二进制/JSON 契约**。核心不变量：**TIR 中严禁出现任何 3D 欧氏坐标 $(x, y, z)$ 或像素/颜色信息**。
 
 ### 6.1 核心 IR 数据结构 Schema
 
 ```typescript
 // ============================================================================
-// TopoDraw Topological IR (TIR v1.0) — Canonical Schema (Zero 3D Coordinates)
+// TopoDraw Topological IR (TIR v1.1) — Canonical Schema (Zero 3D Coordinates)
 // ============================================================================
 
 type EntityId = string; // Deterministic SSA hash id, e.g. "ent_001"
 
 interface IRProgram {
-  ir_version: "1.0";
+  ir_version: "1.1";
   entities: Record<EntityId, IREntity>;
   figures: IRFigure[];
 }
 
 type IREntity =
   | IRSurface
+  | IRManifold3D
   | IRCurveOnSurface
+  | IRSubmanifoldDisk
+  | IRCWComplex
   | IRTriangulation
   | IRRealization
   | IRComplement3D
   | IRSpatialGraph
+  | IRKnotLink
+  | IRBraid
   | IRPlanarDiagram;
 
 interface SurfaceInvariants {
@@ -1106,7 +1120,7 @@ Layer 3 渲染管线在相机优化完毕后，显式提取并分级渲染五类
 
 以下三个基准用例均同时满足：
 1. **标准 LaTeX 编译合法性**（搭配 `amsmath`, `mathtools`, `amssymb` 与 `topodraw.sty` 可直接在 `mode=source` 排版为论文数学定义）；
-2. **TopoDraw v1.0 EBNF 完整解析通过**；
+2. **TopoDraw v1.1 EBNF 完整解析通过**；
 3. **静态拓扑类型检查零错误通过**；
 4. **拓扑层与样式层 100% 解耦**。
 

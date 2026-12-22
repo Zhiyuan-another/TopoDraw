@@ -1,4 +1,4 @@
-"""AST -> Zero-3D Topological IR (TIR v1.0) lowering engine."""
+"""AST -> Zero-3D Topological IR (TIR v1.1) lowering engine."""
 
 from __future__ import annotations
 
@@ -438,7 +438,7 @@ def _build_knot_ir_from_spec(
 
 
 class IRLowering:
-    """Lowers a type-checked TopoDraw AST Program into a Zero-3D TIR v1.0 IRProgram."""
+    """Lowers a type-checked TopoDraw AST Program into a Zero-3D TIR v1.1 IRProgram."""
 
     def __init__(self, check_result: CheckResult) -> None:
         self.check = check_result
@@ -520,7 +520,7 @@ class IRLowering:
                         show_frames=show_frames,
                     )
                 )
-        return IRProgram(ir_version="1.0", entities=self.entities, figures=figures)
+        return IRProgram(ir_version="1.1", entities=self.entities, figures=figures)
 
     def _lower_stmts_as_panel(
         self,

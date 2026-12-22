@@ -1,6 +1,6 @@
-"""Stage 2: Geometric Realization Engine for TopoDraw v1.0.
+"""Stage 2: Geometric Realization Engine for TopoDraw v1.1.
 
-Transforms Zero-3D Topological IR (TIR v1.0) into mathematically faithful 3D
+Transforms Zero-3D Topological IR (TIR v1.1) into mathematically faithful 3D
 parametric/implicit meshes, intrinsic geodesic curves, Dehn twists, non-orientable
 immersions with exact self-intersection loci, complement spines, planar link
 diagrams, and fundamental polygons.

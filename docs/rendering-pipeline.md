@@ -12,7 +12,7 @@ TopoDraw 本质上是一个**面向几何拓扑领域的领域特定语言（DSL
    同一份 `.tex` 拓扑代码同时具备两种语义：在 `\usepackage[mode=source]{topodraw}` 下，它是合法的标准 LaTeX 数学定义公式；在 `\usepackage[mode=render]{topodraw}` 或 `topodrawc` 下，它被编译为几何拓扑插图。
 2. **拓扑语义与视觉表现严格解耦**  
    `.tex` 源码只描述数学对象、拓扑手术、同伦/映射类群操作以及抽象语义角色（`role=primary|context|emphasis|auxiliary|shell` 与 `tag=...`）。所有视觉属性（光照、材质、线宽、虚线、颜色、相机偏置）必须独立存放在 `.style` 样式表中；编译器前端会在解析阶段通过 `E301` 静态拦截任何视觉泄露。
-3. **Zero-3D 拓扑中间表示（TIR v1.0）**  
+3. **Zero-3D 拓扑中间表示（TIR v1.1）**  
    前后端之间以完全不含 $(x, y, z)$ 浮点坐标的 **Zero-3D TIR** 为边界，仅保留欧拉示性数、裤子分解图、半边网格、Dehn–Thurston 坐标、晶格商矩阵、Artin 辫词、PD 交叉码等组合拓扑不变量，从而支持“同一份拓扑 IR 自由切换不同几何模板与视觉风格”。
 
 ### 端到端数据流全景图
@@ -33,7 +33,7 @@ flowchart TD
         AST["强类型 AST (Program)\nSymbolKey / BindingStmt / DirectiveStmt"]
         TC["1.2 静态拓扑类型检查 (typesys.py)\n子类型 DAG + 不变量推导\n检查 E104-E105, E200-E213"]
         LW["1.3 Zero-3D TIR 降级 (lowering.py)\n裤子分解 / 半边网格 / DT 坐标 / PD 码"]
-        IR["IRProgram (TIR v1.0 JSON)\nentities + figures/panels/arrows"]
+        IR["IRProgram (TIR v1.1 JSON)\nentities + figures/panels/arrows"]
     end
 
     subgraph GEOM["Stage 2: 几何综合与计算几何求解 (geometry.py & mesh_ops.py)"]
@@ -124,7 +124,7 @@ topodrawc render examples/case1_dehn_twist.tex -o out.png --style hatcher_bw --d
 topodrawc render examples/demo_render_mode.tex --index 2 -o torus.pdf
 ```
 
-还提供调试辅助子命令：`topodrawc check`（仅做前端类型校验并打印符号不变量）、`topodrawc emit-ir`（输出 TIR v1.0 JSON）、`topodrawc check-style`（校验 `.style` 样式表语法）。
+还提供调试辅助子命令：`topodrawc check`（仅做前端类型校验并打印符号不变量）、`topodrawc emit-ir`（输出 TIR v1.1 JSON）、`topodrawc check-style`（校验 `.style` 样式表语法）。
 
 ### 2.3 路径 C：Live Studio 本地交互式服务 `topodrawc serve`
 
@@ -209,7 +209,7 @@ ir = lower_to_ir(ast, check_res)    # 1.3 降级为 Zero-3D TIR
 
 ### 3.3 Zero-3D 拓扑中间表示降级（`lowering.py` & `ir.py`）
 
-类型检查通过后，`IRLowering`（[`topodraw/lowering.py`](../topodraw/lowering.py#L440-L2150)）将 AST 降级为 [`topodraw/ir.py`](../topodraw/ir.py) 中定义的纯数据 `IRProgram(ir_version="1.0", entities, figures)`。这一层**彻底不含三维坐标**，各类拓扑对象的组合编码方式如下：
+类型检查通过后，`IRLowering`（[`topodraw/lowering.py`](../topodraw/lowering.py#L440-L2150)）将 AST 降级为 [`topodraw/ir.py`](../topodraw/ir.py) 中定义的纯数据 `IRProgram(ir_version="1.1", entities, figures)`。这一层**彻底不含三维坐标**，各类拓扑对象的组合编码方式如下：
 
 - **可定向曲面 $\Sigma_{g,b}$ → `IRSurface(repr_format="PantsDecompositionGraph")`**：  
   当 $\chi = 2 - 2g - b < 0$ 时，`_build_sigma_pants(g, b)` 精确构造 $2g - 2 + b$ 条裤子（`PantNode`）；**首先**按 $0 - 1 - \dots - (N-1)$ 构造生成树缝合边（`SeamEdge`）确保连通，再从剩余自由袖口槽位中分配 $b$ 个开放边界（`OpenBoundaryRef`），最后将余下 $2g$ 个槽位两两缝合形成 $g$ 个环柄。
@@ -478,13 +478,13 @@ flowchart LR
   - `\Dehn_{\alpha}(\beta)`：校验 `\alpha` 是双侧简单闭曲线（通过 `E201`），且 `\alpha` 与 `\beta` 同宿于 `S`（通过 `E202`）
   - `\gamma`：标记测地松弛的 `TwoSidedCurve`
 
-### 第 3 步：降级为 Zero-3D TIR v1.0 JSON（实测输出节选）
+### 第 3 步：降级为 Zero-3D TIR v1.1 JSON（实测输出节选）
 
 运行 `topodrawc emit-ir examples/case1_dehn_twist.tex`，得到完全不含 3D 坐标的组合拓扑 IR：
 
 ```json
 {
-  "ir_version": "1.0",
+  "ir_version": "1.1",
   "entities": {
     "surf_001": {
       "kind": "Surface",

@@ -1,4 +1,4 @@
-"""Authentic LaTeX-to-SVG vector glyph compiler for TopoDraw v1.0.
+"""Authentic LaTeX-to-SVG vector glyph compiler for TopoDraw v1.1.
 
 Compiles panel titles and mathematical annotations via `latex` + `dvisvgm --no-fonts`
 into self-contained, font-independent SVG vector `<path>` glyphs using genuine

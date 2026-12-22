@@ -1,4 +1,4 @@
-"""Zero-3D Topological Intermediate Representation (TIR v1.0) dataclasses."""
+"""Zero-3D Topological Intermediate Representation (TIR v1.1) dataclasses."""
 
 from __future__ import annotations
 
@@ -307,7 +307,7 @@ class IRFigure:
 
 @dataclass
 class IRProgram:
-    ir_version: str = "1.0"
+    ir_version: str = "1.1"
     entities: Dict[str, Any] = field(default_factory=dict)
     figures: List[IRFigure] = field(default_factory=list)
 

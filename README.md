@@ -22,7 +22,7 @@ Browse all 13 compiled example cases (interactive SVG figures with instant switc
 - `topodraw/` — Compiler front-end (`parser.py`, `typesys.py`, `ir.py`, `lowering.py`), mesh/geometry ops, style engine (`modern_shaded`, `immersion_xray`, `hatcher_bw`), renderer, `tex_svg.py`, CLI (`topodrawc`), and Live Studio server
 - `latex/topodraw.sty` — LaTeX package supporting `mode=source` and `mode=render`
 - `examples/` — 13 geometric topology cases (Dehn twists, Klein bottle immersion, torus triangulations, higher-genus MCG, non-orientable immersions, prime/torus knots, classic links, braids, link complement retracts, cyclic coverings, CW homotopy sequences) plus custom `.style` presets
-- `docs/topodraw-lang-spec-v1.0.md` — TopoDraw language specification
+- `docs/topodraw-lang-spec-v1.1.md` — TopoDraw v1.1 language specification
 - `docs/rendering-pipeline.md` — Full compiler & rendering pipeline documentation
 - `tools/build_preview.py` — Script to rebuild the interactive preview workbench (`preview/`)
 - `tests/` — Front-end and back-end test suites

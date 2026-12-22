@@ -1,4 +1,4 @@
-"""End-to-end verification tests for TopoDraw v1.0 Stage 2 + Stage 3 rendering backend."""
+"""End-to-end verification tests for TopoDraw v1.1 Stage 2 + Stage 3 rendering backend."""
 
 from __future__ import annotations
 

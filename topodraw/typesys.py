@@ -1,4 +1,4 @@
-"""Static topological type system and compile-time invariant checker (TopoDraw v1.0)."""
+"""Static topological type system and compile-time invariant checker (TopoDraw v1.1)."""
 
 from __future__ import annotations
 
@@ -365,7 +365,7 @@ def analyze_polygon_word(
 
 
 # ============================================================================
-# Supported Immersion Models & 1D Knot / Link / Braid Catalogs (v1.0)
+# Supported Immersion Models & 1D Knot / Link / Braid Catalogs (v1.1)
 # ============================================================================
 
 _KLEIN_MODELS = frozenset({"bottle", "figure_8", "lawson"})
@@ -1120,12 +1120,12 @@ class TypeChecker:
                 ),
             )
 
-        # Case 4: Explicitly reject bare T_{\alpha} shorthand per v1.0 locked decision (E104)
+        # Case 4: Explicitly reject bare T_{\alpha} shorthand per TopoDraw locked decision (E104)
         if isinstance(expr.base, IdentExpr) and expr.base.name == "T":
             raise TopoDrawError(
                 code="E104",
                 name="UnsupportedDehnShorthand",
-                message="Unbound shorthand 'T_{...}' is disabled in TopoDraw v1.0.",
+                message="Unbound shorthand 'T_{...}' is disabled in TopoDraw v1.1.",
                 hint="Use '\\Dehn_{\\alpha}(\\beta)' (which still typesets as T_\\alpha(\\beta) in LaTeX mode=source).",
                 span=expr.span,
             )
@@ -1206,7 +1206,7 @@ class TypeChecker:
             raise TopoDrawError(
                 code="E200",
                 name="UnsupportedManifoldDimension",
-                message=f"Unsupported manifold/space '{expr.base.raw}^{exp}' in TopoDraw v1.0 (dimensions 0..2 + R^3/S^3 ambient).",
+                message=f"Unsupported manifold/space '{expr.base.raw}^{exp}' in TopoDraw v1.1 (dimensions 0..2 + R^3/S^3 ambient).",
                 span=expr.span,
             )
 
@@ -2071,7 +2071,7 @@ class TypeChecker:
             if not is_subtype(m_rec.kind, "Surface"):
                 raise TopoDrawError("E200", "InvalidArgument", "\\Immerse expects a 2D surface.", span=span)
             model = str(opts.get("model", ""))
-            # Validate template compatibility in v1.0
+            # Validate template compatibility in v1.1
             if not m_rec.orientable and m_rec.closed:
                 if m_rec.genus_or_crosscaps == 2:
                     if not model:
@@ -2437,7 +2437,7 @@ class TypeChecker:
                 metadata={"quotient_result": "generic"},
             )
 
-        raise TopoDrawError("E200", "UnsupportedOperator", f"Operator '{name}' is not implemented in v1.0 type checker.", span=span)
+        raise TopoDrawError("E200", "UnsupportedOperator", f"Operator '{name}' is not implemented in v1.1 type checker.", span=span)
 
     def _infer_unary(self, expr: UnaryExpr, scope: Dict[SymbolKey, TypeRecord]) -> TypeRecord:
         if expr.op == "-":

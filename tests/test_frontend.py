@@ -1,4 +1,4 @@
-"""End-to-end verification tests for TopoDraw v1.0 Python + Lark front-end."""
+"""End-to-end verification tests for TopoDraw v1.1 Python + Lark front-end."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ class TestBenchmarks(unittest.TestCase):
         self.assertEqual(ir.figures[0].layout, "1x2")
         self.assertEqual(len(ir.figures[0].panels), 2)
         parsed_json = json.loads(ir.to_json())
-        self.assertEqual(parsed_json["ir_version"], "1.0")
+        self.assertEqual(parsed_json["ir_version"], "1.1")
 
     def test_case2_klein_bottle_complement_triptych(self) -> None:
         src = (EXAMPLES / "case2_klein_complement.tex").read_text(encoding="utf-8")
