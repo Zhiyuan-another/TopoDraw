@@ -1,4 +1,4 @@
-"""Command-line compiler `topodrawc` for TopoDraw v1.0 (Stages 1, 2 & 3)."""
+"""Command-line compiler `topodrawc` for TopoDraw v1.1 (Stages 1, 2 & 3)."""
 
 from __future__ import annotations
 
@@ -66,7 +66,8 @@ def _compile_tikz_to_pdf(tikz_code: str, out_pdf: Path, work_dir: Path) -> None:
         raise RuntimeError("pdflatex was not found on PATH; cannot compile PDF output.")
     wrapper = (
         "\\documentclass[border=4pt]{standalone}\n"
-        "\\usepackage{amsmath,amssymb,tikz,graphicx}\n"
+        "\\usepackage{amsmath,amssymb,mathtools,tikz,graphicx}\n"
+        "\\providecommand{\\conn}{\\mathbin{\\#}}\n"
         "\\begin{document}\n"
         f"{tikz_code}\n"
         "\\end{document}\n"
@@ -74,7 +75,8 @@ def _compile_tikz_to_pdf(tikz_code: str, out_pdf: Path, work_dir: Path) -> None:
     tex_file = work_dir / "figure.tex"
     tex_file.write_text(wrapper, encoding="utf-8")
     proc = subprocess.run(
-        [pdflatex, "-interaction=nonstopmode", "-halt-on-error", f"-output-directory={work_dir}", str(tex_file)],
+        [pdflatex, "-interaction=nonstopmode", "-halt-on-error", tex_file.name],
+        cwd=work_dir,
         capture_output=True,
         text=True,
         check=False,
@@ -199,7 +201,7 @@ def _cmd_precompile(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="topodrawc",
-        description="TopoDraw v1.0 LaTeX-native geometric topology compiler (Stages 1, 2 & 3)",
+        description="TopoDraw v1.1 LaTeX-native geometric topology compiler (Stages 1, 2 & 3)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -217,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     p_render.add_argument("input", type=Path, help="Input .tex file containing topodraw/topofigure source")
     p_render.add_argument("-o", "--output", type=Path, default=None, help="Output file (.svg, .tex, .pdf, or .png)")
     p_render.add_argument("-f", "--format", choices=["svg", "tikz", "pdf", "png"], default=None)
-    p_render.add_argument("--style", type=str, default=None, help="Override style preset (e.g. hatcher_bw, modern_shaded)")
+    p_render.add_argument("--style", type=str, default=None, help="Override style preset (e.g. modern_shaded, immersion_xray, hatcher_bw)")
     p_render.add_argument("--index", type=int, default=0, help="0-based figure index if file has multiple blocks")
     p_render.add_argument("--width", type=float, default=440.0, help="Base panel width in px")
     p_render.add_argument("--height", type=float, default=360.0, help="Base panel height in px")

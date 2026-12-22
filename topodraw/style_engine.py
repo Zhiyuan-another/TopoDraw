@@ -19,6 +19,25 @@ from .parser import parse_style
 
 _BUILTIN_STYLES_DIR = Path(__file__).resolve().parent / "styles"
 PT_TO_PX = 1.3333333333
+DEFAULT_STYLE_PRESET = "modern_shaded"
+BUILTIN_STYLE_PRESETS: Tuple[str, ...] = ("modern_shaded", "immersion_xray", "hatcher_bw")
+STYLE_PRESET_META: Dict[str, Dict[str, str]] = {
+    "modern_shaded": {
+        "label": "现代立体明暗",
+        "short": "Modern Shaded",
+        "desc": "全局默认 · 统一不透明立体 Phong/AO 明暗着色 + 柔润深蓝轮廓 + 一致分量配色",
+    },
+    "immersion_xray": {
+        "label": "X-Ray 玻璃透视",
+        "short": "X-Ray Glass",
+        "desc": "半透明磨砂玻璃壳体 + 内部自交线/脊图/背面虚线全透视",
+    },
+    "hatcher_bw": {
+        "label": "Hatcher 黑白线稿",
+        "short": "Hatcher B/W",
+        "desc": "100% 纯矢量黑白出版线稿 + 隐藏虚线 + 交叉白边断口",
+    },
+}
 
 
 def parse_hex_color(color: str) -> Tuple[int, int, int]:
@@ -260,7 +279,7 @@ class StyleRegistry:
         any top-level rules declared outside `@preset` blocks. Never silently
         overrides `hatcher_bw` or `modern_shaded` with an unrequested child preset.
         """
-        active_name = preset_name if preset_name in self.presets else "hatcher_bw"
+        active_name = preset_name if preset_name in self.presets else DEFAULT_STYLE_PRESET
         rules = self._collect_preset_rules(active_name)
         rules.extend(self.top_rules)
         return StyleEngine(rules)

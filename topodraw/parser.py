@@ -60,7 +60,6 @@ _BB_NORMALIZE: Dict[str, str] = {
 }
 
 _OP_NORMALIZE: Dict[str, str] = {
-    "\\DeformationRetract": "\\Spine",
     "\\GeodesicMesh": "\\GeodesicMesh",
 }
 
@@ -295,6 +294,9 @@ class _TopoDrawTransformer(Transformer):
 
     def binop_disjoint(self, items):
         return BinaryExpr(op="\\sqcup", left=items[0], right=items[2], span=items[0].span)
+
+    def binop_wedge(self, items):
+        return BinaryExpr(op="\\vee", left=items[0], right=items[2], span=items[0].span)
 
     def binop_times(self, items):
         return BinaryExpr(op="\\times", left=items[0], right=items[2], span=items[0].span)

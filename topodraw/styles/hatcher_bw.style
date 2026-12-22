@@ -24,10 +24,47 @@
     opacity: 0.92;
   }
 
+  Surface.Shading[role=shell] {
+    model: flat;
+    base_color: #FFFFFF;
+    opacity: 0.0;
+    occlusion: transparent;
+  }
+
+  Surface.Shading[tag=meridian_disk] {
+    model: flat;
+    base_color: #D4D4D4;
+    opacity: 0.88;
+    occlusion: transparent;
+  }
+
   Silhouette:visible {
     stroke: #000000;
     stroke_width: 1.4pt;
     line_join: round;
+  }
+
+  Silhouette[role=shell]:visible {
+    stroke: #000000;
+    stroke_width: 2.0pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[tag=outer_shell]:visible {
+    stroke: #000000;
+    stroke_width: 2.35pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[role=shell]:under {
+    gap_width: 4.5pt;
+    gap_color: #FFFFFF;
+  }
+
+  Silhouette[tag=cw_torus_shell]:under {
+    gap_width: 0pt;
   }
 
   Silhouette[role=context]:visible {
@@ -46,8 +83,14 @@
 
   Surface.Guide:visible {
     stroke: #666666;
-    stroke_width: 0.55pt;
-    opacity: 0.55;
+    stroke_width: 0.48pt;
+    opacity: 0.46;
+  }
+
+  Surface.Guide[role=context]:visible {
+    stroke: #888888;
+    stroke_width: 0.40pt;
+    opacity: 0.34;
   }
 
   Surface.Guide:hidden {
@@ -67,14 +110,16 @@
 
   SelfIntersection:visible {
     stroke: #000000;
-    stroke_width: 1.25pt;
-    dash_array: 5pt, 2pt;
+    stroke_width: 1.55pt;
+    dash_array: 5.5pt, 2pt, 1.5pt, 2pt;
+    line_cap: round;
   }
 
   SelfIntersection:hidden {
     stroke: #555555;
-    stroke_width: 0.85pt;
-    dash_array: 2.5pt, 2.5pt;
+    stroke_width: 0.95pt;
+    dash_array: 2.8pt, 2.4pt;
+    line_cap: round;
   }
 
   Submanifold.Curve:visible {
@@ -116,28 +161,156 @@
     dash_array: 4pt, 2pt;
   }
 
+  Submanifold.Curve[tag=equator]:visible {
+    stroke: #000000;
+    stroke_width: 1.65pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=equator]:hidden {
+    stroke: #000000;
+    stroke_width: 1.65pt;
+    dash_array: 5.8pt, 4.8pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=meridian]:visible {
+    stroke: #000000;
+    stroke_width: 1.55pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=meridian]:hidden {
+    stroke: #000000;
+    stroke_width: 1.50pt;
+    dash_array: 3.4pt, 3.4pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=meridian_disk]:visible {
+    stroke: #000000;
+    stroke_width: 1.25pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=meridian_disk]:hidden {
+    stroke: #000000;
+    stroke_width: 1.15pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=cover_lift]:visible,
+  Submanifold.Curve[tag=outer_label]:visible {
+    stroke: #000000;
+    stroke_width: 1.35pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=cover_lift]:hidden,
+  Submanifold.Curve[tag=outer_label]:hidden {
+    stroke: #000000;
+    stroke_width: 1.25pt;
+    dash_array: 3.2pt, 2.8pt;
+    line_cap: butt;
+  }
+
   Submanifold.Curve:under,
   SpatialGraph.Edge:under,
   PlanarDiagram.Strand:under {
-    gap_width: 4.5pt;
+    gap_width: 4.8pt;
     gap_color: #FFFFFF;
   }
 
   SpatialGraph.Edge:visible {
     stroke: #000000;
-    stroke_width: 1.6pt;
+    stroke_width: 1.7pt;
     line_cap: round;
   }
 
   SpatialGraph.Edge:hidden {
     stroke: #444444;
-    stroke_width: 1.1pt;
-    dash_array: 3.5pt, 2.5pt;
+    stroke_width: 1.15pt;
+    dash_array: 3.8pt, 2.4pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=comp_1]:visible {
+    stroke: #000000;
+    stroke_width: 1.85pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=comp_1]:hidden {
+    stroke: #333333;
+    stroke_width: 1.2pt;
+    dash_array: 4.2pt, 2.4pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=comp_2]:visible {
+    stroke: #111111;
+    stroke_width: 1.45pt;
+    dash_array: 5.5pt, 2pt, 1.5pt, 2pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=comp_2]:hidden {
+    stroke: #444444;
+    stroke_width: 1.25pt;
+    dash_array: 2.2pt, 2.0pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[role=emphasis]:visible,
+  SpatialGraph.Edge[role=emphasis][tag=comp_1]:visible,
+  SpatialGraph.Edge[role=emphasis][tag=comp_2]:visible {
+    stroke: #000000;
+    stroke_width: 3.9pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[role=emphasis]:under,
+  SpatialGraph.Edge[role=emphasis][tag=comp_1]:under,
+  SpatialGraph.Edge[role=emphasis][tag=comp_2]:under {
+    gap_width: 4.4pt;
+    gap_color: #FFFFFF;
+  }
+
+  SpatialGraph.Edge[tag=attached_arc]:visible,
+  SpatialGraph.Edge[tag=wedge_loop]:visible {
+    stroke: #000000;
+    stroke_width: 2.0pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Vertex[tag=cw_junction]:visible {
+    shape: circle;
+    radius: 1.7pt;
+    fill: #000000;
+    halo_color: #FFFFFF;
+    halo_width: 0.4pt;
+    z_layer: foreground;
+  }
+
+  Submanifold.Vertex[tag=wedge_point]:visible {
+    shape: circle;
+    radius: 2.6pt;
+    fill: #000000;
+    halo_color: #FFFFFF;
+    halo_width: 0.9pt;
+    z_layer: foreground;
   }
 
   PlanarDiagram.Strand {
     stroke: #000000;
-    stroke_width: 1.6pt;
+    stroke_width: 1.7pt;
     routing: smooth_bezier;
   }
 

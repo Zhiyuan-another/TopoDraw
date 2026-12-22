@@ -47,6 +47,7 @@ from .style_engine import (
     parse_hex_color,
     rgb_to_hex,
 )
+from .tex_svg import CompiledTexGlyphs, compile_latex_snippets, tex_svg_available
 
 
 # ============================================================================
@@ -132,6 +133,23 @@ class DrawRasterLayer:
 
 
 @dataclass
+class DrawArrow:
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    stroke: str = "#000000"
+    stroke_width: float = 2.0
+    head_len: float = 11.5
+    head_half_w: float = 4.2
+    label_latex: Optional[str] = None
+    label_x: float = 0.0
+    label_y: float = 0.0
+    label_font_size: float = 13.5
+    label_color: str = "#000000"
+
+
+@dataclass
 class RenderedPanel:
     x: float
     y: float
@@ -139,6 +157,7 @@ class RenderedPanel:
     height: float
     background: str
     title_latex: Optional[str]
+    caption_latex: Optional[str] = None
     raster_layers: List[DrawRasterLayer] = field(default_factory=list)
     polylines: List[DrawPolyline] = field(default_factory=list)
     circles: List[DrawCircle] = field(default_factory=list)
@@ -151,6 +170,8 @@ class RenderedFigure:
     height: float
     background: str
     panels: List[RenderedPanel] = field(default_factory=list)
+    arrows: List[DrawArrow] = field(default_factory=list)
+    show_frames: bool = True
 
 
 # ============================================================================
@@ -313,7 +334,14 @@ class OcclusionBuffer:
                 for gx in range(gx0, gx1 + 1):
                     buckets[row + gx].append(tid)
 
-    def is_occluded(self, sx: float, sy: float, z: float, bias: float = 0.03) -> bool:
+    def is_occluded(
+        self,
+        sx: float,
+        sy: float,
+        z: float,
+        bias: float = 0.03,
+        exclude_meshes: Optional[set[int]] = None,
+    ) -> bool:
         gx = int((sx - self.x0) * self.inv_cw)
         gy = int((sy - self.y0) * self.inv_ch)
         if gx < 0 or gx >= self.grid_n or gy < 0 or gy >= self.grid_n:
@@ -325,6 +353,8 @@ class OcclusionBuffer:
         z_thresh = z + bias
         for tid in bucket:
             t = store[tid]
+            if exclude_meshes is not None and int(t[14]) in exclude_meshes:
+                continue
             if sx < t[9] or sx > t[10] or sy < t[11] or sy > t[12]:
                 continue
             inv_d = t[13]
@@ -786,6 +816,23 @@ def _smooth_chain_3d(pts: List[Vec3], closed: bool = False) -> List[Vec3]:
     n = len(pts)
     if n < 4:
         return pts
+    if closed and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1e-4:
+        ring = pts[:-1]
+        nr = len(ring)
+        if nr < 3:
+            return pts
+        out_ring: List[Vec3] = []
+        for i in range(nr):
+            p0 = ring[(i - 1) % nr]
+            p1 = ring[i]
+            p2 = ring[(i + 1) % nr]
+            out_ring.append((
+                0.25 * p0[0] + 0.5 * p1[0] + 0.25 * p2[0],
+                0.25 * p0[1] + 0.5 * p1[1] + 0.25 * p2[1],
+                0.25 * p0[2] + 0.5 * p1[2] + 0.25 * p2[2],
+            ))
+        out_ring.append(out_ring[0])
+        return out_ring
     out: List[Vec3] = []
     for i in range(n):
         if not closed and (i == 0 or i == n - 1):
@@ -817,8 +864,15 @@ def _split_polyline_by_visibility(
     bias: float = 0.045,
     backface_cull: bool = False,
     always_visible: bool = False,
+    exclude_meshes: Optional[set[int]] = None,
+    cull_exclude_meshes: Optional[set[int]] = None,
 ) -> Tuple[List[List[Vec3]], List[List[Vec3]]]:
-    """Split a 3D polyline into exact (:visible, :hidden) projected chains with binary-search transitions."""
+    """Split a 3D polyline into exact (:visible, :hidden) projected chains with binary-search transitions.
+
+    When `cull_exclude_meshes` is provided (e.g. `transparent_meshes | {host_mesh_idx}`),
+    points blocked by a DIFFERENT opaque mesh in front are culled completely (state 0)
+    rather than leaking through as dashed lines.
+    """
     if not pts_3d:
         return [], []
     seq = list(pts_3d)
@@ -828,41 +882,45 @@ def _split_polyline_by_visibility(
     if closed and nseq is not None and len(nseq) >= 2:
         nseq.append(nseq[0])
 
-    def eval_vis(p3: Vec3, n3: Optional[Vec3]) -> Tuple[Vec3, bool]:
+    # State: 2 = visible, 1 = self-hidden (dashed), 0 = externally occluded (culled)
+    def eval_state(p3: Vec3, n3: Optional[Vec3]) -> Tuple[Vec3, int]:
         proj = cam.project(p3)
         if always_visible:
-            return proj, True
+            return proj, 2
+        if cull_exclude_meshes is not None:
+            if occ.is_occluded(proj[0], proj[1], proj[2], bias=bias, exclude_meshes=cull_exclude_meshes):
+                return proj, 0
         if backface_cull and n3 is not None:
             nc = cam.normal_to_cam(n3)
             if cam.projection == "perspective":
                 cx, cy, cz = cam.to_cam(p3)
                 vx, vy, vz = -cx, -cy, cam.fov_dist - cz
                 if nc[0] * vx + nc[1] * vy + nc[2] * vz < -0.02:
-                    return proj, False
+                    return proj, 1
             else:
                 if nc[2] < -0.02:
-                    return proj, False
-        vis = not occ.is_occluded(proj[0], proj[1], proj[2], bias=bias)
-        return proj, vis
+                    return proj, 1
+        if occ.is_occluded(proj[0], proj[1], proj[2], bias=bias, exclude_meshes=exclude_meshes):
+            return proj, 1
+        return proj, 2
 
     projs: List[Vec3] = []
-    vflags: List[bool] = []
+    states: List[int] = []
     for i, p3 in enumerate(seq):
         n3 = nseq[i] if nseq is not None else None
-        pr, vf = eval_vis(p3, n3)
+        pr, st = eval_state(p3, n3)
         projs.append(pr)
-        vflags.append(vf)
+        states.append(st)
 
     vis_chains: List[List[Vec3]] = []
     hid_chains: List[List[Vec3]] = []
     cur_chain: List[Vec3] = [projs[0]]
-    cur_vis = vflags[0]
+    cur_st = states[0]
 
     for i in range(len(seq) - 1):
-        if vflags[i + 1] == cur_vis:
+        if states[i + 1] == cur_st:
             cur_chain.append(projs[i + 1])
         else:
-            # Binary search exact transition along segment [i, i+1]
             lo, hi = 0.0, 1.0
             p_a, p_b = seq[i], seq[i + 1]
             n_a = nseq[i] if nseq is not None else None
@@ -872,43 +930,50 @@ def _split_polyline_by_visibility(
                 mid_t = 0.5 * (lo + hi)
                 pm = v_lerp(p_a, p_b, mid_t)
                 nm = v_norm(v_lerp(n_a, n_b, mid_t)) if (n_a is not None and n_b is not None) else None
-                mp, mv = eval_vis(pm, nm)
+                mp, ms = eval_state(pm, nm)
                 mid_proj = mp
-                if mv == cur_vis:
+                if ms == cur_st:
                     lo = mid_t
                 else:
                     hi = mid_t
             cur_chain.append(mid_proj)
             if len(cur_chain) >= 2:
-                (vis_chains if cur_vis else hid_chains).append(cur_chain)
-            cur_vis = vflags[i + 1]
+                if cur_st == 2:
+                    vis_chains.append(cur_chain)
+                elif cur_st == 1:
+                    hid_chains.append(cur_chain)
+            cur_st = states[i + 1]
             cur_chain = [mid_proj, projs[i + 1]]
 
     if len(cur_chain) >= 2:
-        (vis_chains if cur_vis else hid_chains).append(cur_chain)
+        if cur_st == 2:
+            vis_chains.append(cur_chain)
+        elif cur_st == 1:
+            hid_chains.append(cur_chain)
 
     return vis_chains, hid_chains
 
 
-def _split_projected_chain_by_occ_both(
+def _split_projected_chain_by_occ_both_3d(
     pts_proj: Sequence[Vec3],
     occ: OcclusionBuffer,
     bias: float = 0.08,
-) -> Tuple[List[List[Vec2]], List[List[Vec2]]]:
-    """Split a projected silhouette chain into (:visible frontmost, :hidden occluded) fragments."""
+    exclude_meshes: Optional[set[int]] = None,
+) -> Tuple[List[List[Vec3]], List[List[Vec3]]]:
+    """Split a projected 3D silhouette chain into (:visible frontmost, :hidden occluded) 3D fragments."""
     if len(pts_proj) < 2:
         return [], []
-    flags = [not occ.is_occluded(p[0], p[1], p[2], bias=bias) for p in pts_proj]
-    vis_chains: List[List[Vec2]] = []
-    hid_chains: List[List[Vec2]] = []
-    cur: List[Vec2] = [(pts_proj[0][0], pts_proj[0][1])]
+    flags = [not occ.is_occluded(p[0], p[1], p[2], bias=bias, exclude_meshes=exclude_meshes) for p in pts_proj]
+    vis_chains: List[List[Vec3]] = []
+    hid_chains: List[List[Vec3]] = []
+    cur: List[Vec3] = [pts_proj[0]]
     cur_vis = flags[0]
     for i in range(1, len(pts_proj)):
-        p = (pts_proj[i][0], pts_proj[i][1])
+        p = pts_proj[i]
         if flags[i] == cur_vis:
             cur.append(p)
         else:
-            mid = (0.5 * (cur[-1][0] + p[0]), 0.5 * (cur[-1][1] + p[1]))
+            mid = v_lerp(cur[-1], p, 0.5)
             cur.append(mid)
             if len(cur) >= 2:
                 (vis_chains if cur_vis else hid_chains).append(cur)
@@ -917,6 +982,22 @@ def _split_projected_chain_by_occ_both(
     if len(cur) >= 2:
         (vis_chains if cur_vis else hid_chains).append(cur)
     return vis_chains, hid_chains
+
+
+def _split_projected_chain_by_occ_both(
+    pts_proj: Sequence[Vec3],
+    occ: OcclusionBuffer,
+    bias: float = 0.08,
+    exclude_meshes: Optional[set[int]] = None,
+) -> Tuple[List[List[Vec2]], List[List[Vec2]]]:
+    """Split a projected silhouette chain into (:visible frontmost, :hidden occluded) 2D fragments."""
+    vis3, hid3 = _split_projected_chain_by_occ_both_3d(
+        pts_proj, occ, bias=bias, exclude_meshes=exclude_meshes
+    )
+    return (
+        [[(p[0], p[1]) for p in ch] for ch in vis3],
+        [[(p[0], p[1]) for p in ch] for ch in hid3],
+    )
 
 
 def _optimize_camera_angles(
@@ -1002,8 +1083,10 @@ def _seg_intersect_2d(
     dx, dy = b0[0] - a0[0], b0[1] - a0[1]
     ta = (dx * by - dy * bx) / denom
     tb = (dx * ay - dy * ax) / denom
-    if 0.02 < ta < 0.98 and 0.02 < tb < 0.98:
-        return (ta, tb, (a0[0] + ta * ax, a0[1] + ta * ay))
+    if -1e-6 <= ta <= 1.0 + 1e-6 and -1e-6 <= tb <= 1.0 + 1e-6:
+        ta_c = max(0.0, min(1.0, ta))
+        tb_c = max(0.0, min(1.0, tb))
+        return (ta_c, tb_c, (a0[0] + ta_c * ax, a0[1] + ta_c * ay))
     return None
 
 
@@ -1075,24 +1158,44 @@ def _extract_screen_arc(
     return list(reversed(back)) + [center] + fwd
 
 
-def _emit_crossing_white_gaps(
-    visible_3d_chains: List[Tuple[List[Vec3], float, str, float, str, Optional[List[float]]]],
-    out_polylines: List[DrawPolyline],
-) -> None:
-    """Detect screen-space 3D curve crossings and draw crisp curved white-gap underbreaks + over-bridges.
+def _polyline_len_2d(pts: Sequence[Vec2]) -> float:
+    total = 0.0
+    for i in range(len(pts) - 1):
+        total += math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+    return total
 
-    Each entry in `visible_3d_chains` is:
-        (pts_proj_3d, gap_width_px, gap_color, stroke_width_px, stroke_color, dash_array)
-    """
+
+@dataclass
+class _CrossingChain:
+    points: List[Vec3]
+    gap_width: float
+    gap_color: str
+    stroke_width: float
+    stroke_color: str
+    dash_array: Optional[List[float]]
+    base_z: float
+    owner_id: str = ""
+    host_id: Optional[str] = None
+    is_silhouette: bool = False
+
+
+def _emit_crossing_white_gaps(
+    chains_3d: List[_CrossingChain],
+    out_polylines: List[DrawPolyline],
+    *,
+    translucent_bg: bool = False,
+) -> None:
+    """Detect screen-space 3D curve & silhouette crossings and draw depth-sorted curved white-gap bridges."""
     chain_lens: List[int] = []
     chain_closed: List[bool] = []
     segs: List[Tuple[int, int, Vec3, Vec3, float, float, float, float]] = []
-    for cid, (pts, gap_w, _, _, _, _) in enumerate(visible_3d_chains):
+    for cid, ch in enumerate(chains_3d):
+        pts = ch.points
         n_seg = max(0, len(pts) - 1)
         chain_lens.append(n_seg)
-        is_cl = len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 1.5
+        is_cl = len(pts) >= 4 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 2.0
         chain_closed.append(is_cl)
-        if gap_w <= 0.0:
+        if ch.gap_width <= 0.0:
             continue
         for si in range(n_seg):
             p0, p1 = pts[si], pts[si + 1]
@@ -1101,12 +1204,14 @@ def _emit_crossing_white_gaps(
             segs.append((cid, si, p0, p1, minx, maxx, miny, maxy))
 
     n = len(segs)
-    if n < 2 or n > 3200:
+    if n < 2 or n > 4800:
         return
 
-    crossings: List[Tuple[int, int, float, float, str, float, str]] = []
+    # Each entry: (z_over_3d, over_cid, over_si, over_t, under_cid, hit_xy, sin_angle)
+    raw_crossings: List[Tuple[float, int, int, float, int, Vec2, float]] = []
     for i in range(n):
         c1, s1, a0, a1, minx1, maxx1, miny1, maxy1 = segs[i]
+        ch1 = chains_3d[c1]
         for j in range(i + 1, n):
             c2, s2, b0, b1, minx2, maxx2, miny2, maxy2 = segs[j]
             if c1 == c2:
@@ -1120,35 +1225,115 @@ def _emit_crossing_white_gaps(
             hit = _seg_intersect_2d((a0[0], a0[1]), (a1[0], a1[1]), (b0[0], b0[1]), (b1[0], b1[1]))
             if hit is None:
                 continue
-            ta, tb, _ = hit
+            ta, tb, hit_xy = hit
             za = a0[2] + ta * (a1[2] - a0[2])
             zb = b0[2] + tb * (b1[2] - b0[2])
-            if abs(za - zb) < 0.04:
+            dz = abs(za - zb)
+            if dz < 0.045:
                 continue
-            if za > zb:
-                _, gw, gc, sw, sc, _ = visible_3d_chains[c1]
-                crossings.append((c1, s1, ta, gw, gc, sw, sc))
-            else:
-                _, gw, gc, sw, sc, _ = visible_3d_chains[c2]
-                crossings.append((c2, s2, tb, gw, gc, sw, sc))
+            ch2 = chains_3d[c2]
+            # Never break tangent attachment junctions where a surface curve touches its own host silhouette
+            if (
+                (ch1.is_silhouette and ch2.host_id and ch2.host_id == ch1.owner_id)
+                or (ch2.is_silhouette and ch1.host_id and ch1.host_id == ch2.owner_id)
+            ) and dz < 0.24:
+                continue
+            if ch1.is_silhouette and ch2.is_silhouette and ch1.owner_id == ch2.owner_id and dz < 0.16:
+                continue
+            # Skip hidden-vs-silhouette junctions on the same host surface
+            if ch1.host_id and ch1.host_id == ch2.host_id and ch1.owner_id == ch2.owner_id and dz < 0.16:
+                continue
 
-    # Emit crisp curved white halo gap + curved over-strand redraw at each crossing
-    for over_cid, over_si, over_t, gw, gc, sw, sc in crossings:
-        pts_chain = visible_3d_chains[over_cid][0]
+            u1x, u1y = a1[0] - a0[0], a1[1] - a0[1]
+            u2x, u2y = b1[0] - b0[0], b1[1] - b0[1]
+            l1 = math.hypot(u1x, u1y)
+            l2 = math.hypot(u2x, u2y)
+            sin_ang = abs(u1x * u2y - u1y * u2x) / max(1e-6, l1 * l2) if (l1 > 1e-6 and l2 > 1e-6) else 1.0
+
+            if za > zb:
+                raw_crossings.append((za, c1, s1, ta, c2, hit_xy, sin_ang))
+            else:
+                raw_crossings.append((zb, c2, s2, tb, c1, hit_xy, sin_ang))
+
+    # Deduplicate micro-duplicate intersections between the same pair of chains
+    dedup: List[Tuple[float, int, int, float, int, Vec2, float]] = []
+    for item in raw_crossings:
+        _, oc, _, _, uc, hxy, _ = item
+        pair = (oc, uc) if oc < uc else (uc, oc)
+        dup = False
+        for prev in dedup:
+            _, poc, _, _, puc, phxy, _ = prev
+            ppair = (poc, puc) if poc < puc else (puc, poc)
+            if pair == ppair and math.hypot(hxy[0] - phxy[0], hxy[1] - phxy[1]) < 4.5:
+                dup = True
+                break
+        if not dup:
+            dedup.append(item)
+
+    # Sort crossings strictly back-to-front by over-strand 3D camera depth
+    dedup.sort(key=lambda item: item[0])
+
+    # Emit crisp curved halo gap + curved over-strand redraw at each crossing
+    for rank, (_, over_cid, over_si, over_t, under_cid, _, sin_ang) in enumerate(dedup):
+        over_ch = chains_3d[over_cid]
+        under_ch = chains_3d[under_cid]
+        pts_chain = over_ch.points
         is_cl = chain_closed[over_cid]
-        half_len = max(5.5, gw * 1.25)
+        under_is_hid = under_ch.base_z < 15.0
+        over_is_hid = over_ch.base_z < 15.0
+
+        gw = over_ch.gap_width if over_ch.gap_width > 0.0 else under_ch.gap_width
+        gc = over_ch.gap_color or under_ch.gap_color
+        sw = over_ch.stroke_width
+        sc = over_ch.stroke_color
+        sd = over_ch.dash_array if over_is_hid else None
+
+        eff_gw = gw * (0.68 if (under_is_hid and translucent_bg) else (0.76 if translucent_bg else 1.0))
+        under_span = 0.5 * under_ch.stroke_width / max(0.52, sin_ang) + 1.8
+        half_len = min(13.5, max(4.8, eff_gw * 0.95, under_span))
         gap_arc = _extract_screen_arc(pts_chain, over_si, over_t, half_len, closed=is_cl)
-        over_arc = _extract_screen_arc(pts_chain, over_si, over_t, half_len + 2.2, closed=is_cl)
+        over_arc = _extract_screen_arc(pts_chain, over_si, over_t, half_len + 2.4, closed=is_cl)
+
+        gap_op = 0.85 if (under_is_hid and translucent_bg) else (0.90 if translucent_bg else 1.0)
+        gap_col = "#F2F7FD" if (translucent_bg and gc.upper() == "#FFFFFF") else gc
+
+        if under_is_hid and not over_is_hid:
+            # Foreground strand crossing over a background dashed curve:
+            # cut strictly right above the hidden dashed layer (z=10) so foreground lines are never notched!
+            z_gap = 10.3 + rank * 0.002
+            if len(gap_arc) >= 2:
+                out_polylines.append(
+                    DrawPolyline(
+                        points=gap_arc,
+                        closed=False,
+                        stroke=gap_col,
+                        stroke_width=eff_gw + sw + 1.4,
+                        line_cap="butt",
+                        line_join="round",
+                        opacity=gap_op,
+                        z_order=z_gap,
+                    )
+                )
+            continue
+
+        if under_is_hid and over_is_hid:
+            z_gap = 10.2 + rank * 0.002
+            z_ov = z_gap + 0.001
+        else:
+            z_gap = 35.0 + rank * 0.01
+            z_ov = z_gap + 0.004
+
         if len(gap_arc) >= 2:
             out_polylines.append(
                 DrawPolyline(
                     points=gap_arc,
                     closed=False,
-                    stroke=gc,
-                    stroke_width=gw + sw + 1.5,
+                    stroke=gap_col,
+                    stroke_width=eff_gw + sw + 1.4,
                     line_cap="butt",
                     line_join="round",
-                    z_order=35.0,
+                    opacity=gap_op,
+                    z_order=z_gap,
                 )
             )
         if len(over_arc) >= 2:
@@ -1158,9 +1343,10 @@ def _emit_crossing_white_gaps(
                     closed=False,
                     stroke=sc,
                     stroke_width=sw,
+                    dash_array=sd,
                     line_cap="round",
                     line_join="round",
-                    z_order=36.0,
+                    z_order=z_ov,
                 )
             )
 
@@ -1176,11 +1362,33 @@ def _pick_label_position(
     placed: List[Vec2],
     vp_bounds: Tuple[float, float, float, float],
     offset_px: float = 15.0,
+    prefer_radial_outer: bool = False,
 ) -> Optional[Vec2]:
     """Pick the clearest uncrowded point along visible curve chains for a math label."""
     candidates: List[Tuple[float, Vec2]] = []
     min_x, min_y, max_x, max_y = vp_bounds
     cx, cy = center_xy
+
+    if prefer_radial_outer:
+        # Place label cleanly outside the curve's outermost radial point (ideal for covering valley curves & right cuffs!)
+        best_pt: Optional[Vec2] = None
+        best_r = -1.0
+        for ch in chains:
+            for p in ch:
+                rr = math.hypot(p[0] - cx, p[1] - cy)
+                if rr > best_r:
+                    best_r = rr
+                    best_pt = p
+        if best_pt is not None and best_r > 1e-4:
+            rx = (best_pt[0] - cx) / best_r
+            ry = (best_pt[1] - cy) / best_r
+            cand = (best_pt[0] + rx * max(20.0, offset_px), best_pt[1] + ry * max(20.0, offset_px))
+            cand = (
+                max(min_x + 16.0, min(max_x - 16.0, cand[0])),
+                max(min_y + 14.0, min(max_y - 14.0, cand[1])),
+            )
+            if all(math.hypot(cand[0] - q[0], cand[1] - q[1]) >= 22.0 for q in placed):
+                return cand
 
     for ch in chains:
         n = len(ch)
@@ -1201,8 +1409,8 @@ def _pick_label_position(
             if nx * (p[0] - cx) + ny * (p[1] - cy) < 0.0:
                 nx, ny = -nx, -ny
             cand = (p[0] + nx * offset_px, p[1] + ny * offset_px)
-            # Keep safely inside panel frame with comfortable margin for multi-char math labels
-            if not (min_x + 36 <= cand[0] <= max_x - 36 and min_y + 20 <= cand[1] <= max_y - 18):
+            # Keep safely inside panel frame with comfortable margin for math labels
+            if not (min_x + 22 <= cand[0] <= max_x - 22 and min_y + 16 <= cand[1] <= max_y - 16):
                 continue
             # Prefer points farther from existing labels and slightly outward from center
             min_d = min((math.hypot(cand[0] - q[0], cand[1] - q[1]) for q in placed), default=120.0)
@@ -1237,10 +1445,11 @@ def _render_3d_panel(
     bg = canvas_p.get_color("background", "#FFFFFF")
     pad = canvas_p.get_px("padding", 10.0) + 14.0
     title_h = 30.0 if panel.title_latex else 6.0
+    caption_h = 30.0 if panel.caption_latex else 0.0
     vp_x = px + 8.0
     vp_y = py + title_h
     vp_w = pw - 16.0
-    vp_h = ph - title_h - 10.0
+    vp_h = max(40.0, ph - title_h - caption_h - 10.0)
 
     rpanel = RenderedPanel(
         x=px,
@@ -1249,6 +1458,7 @@ def _render_3d_panel(
         height=ph,
         background=bg,
         title_latex=panel.title_latex,
+        caption_latex=panel.caption_latex,
     )
 
     # Resolve 1D knot/link tubes according to active stylesheet:
@@ -1257,6 +1467,7 @@ def _render_3d_panel(
     eff_meshes: List[SurfaceMesh] = list(scene.meshes)
     eff_curves: List[Curve3D] = list(scene.curves)
     bottom_knot_labels: List[str] = []
+    comp_tube_labels: List[KnotTube3D] = []
 
     for kt in scene.knot_tubes:
         kt_sh = style.query(("Surface", "Shading"), role=kt.role, tags=kt.tags)
@@ -1274,6 +1485,8 @@ def _render_3d_panel(
                     label_latex=None,
                 )
             )
+        if kt.component_label_latex:
+            comp_tube_labels.append(kt)
         if kt.label_latex:
             bottom_knot_labels.append(kt.label_latex)
 
@@ -1307,8 +1520,11 @@ def _render_3d_panel(
         if el_deg >= 42.0:
             el_deg = max(el_deg, style_el)
         elif scene.default_elevation_deg < 22.0:
-            # Upright classic glass Klein bottle looks best near 14-22 deg
+            # Upright classic glass Klein bottle & wedge bouquets look best near 14-22 deg
             el_deg = min(22.0, style_el)
+        elif scene.default_azimuth_deg == 0.0:
+            # Preserve clean front-on Hatcher elevation for nested shells, tangent spheres & CW disks
+            el_deg = min(el_deg, style_el)
         else:
             el_deg = style_el
 
@@ -1339,21 +1555,27 @@ def _render_3d_panel(
     occ = OcclusionBuffer(vp_x - 20.0, vp_y - 20.0, vp_w + 40.0, vp_h + 40.0, grid_n=44)
     proj_meshes: List[Tuple[SurfaceMesh, List[Vec3], List[Vec3]]] = []
     shaded_meshes: List[Tuple[SurfaceMesh, List[Vec3], List[Vec3], Dict[str, Any]]] = []
+    mesh_id_to_idx: Dict[str, int] = {}
+    transparent_mesh_indices: set[int] = set()
     any_xray = False
 
     for m_idx, mesh in enumerate(eff_meshes):
         pv = [cam.project(v) for v in mesh.verts]
         cn = [cam.normal_to_cam(n) for n in mesh.normals]
         proj_meshes.append((mesh, pv, cn))
+        mesh_id_to_idx[mesh.entity_id] = m_idx
         occ.add_mesh(pv, mesh.tris, m_idx)
 
         sh_p = style.query(("Surface", "Shading"), role=mesh.role, tags=mesh.tags)
         sh_model = sh_p.get_str("model", "flat")
         opacity = sh_p.get_float("opacity", 1.0)
+        occ_mode = sh_p.get_str("occlusion", "opaque").lower()
+        if mesh.transparent_shell or occ_mode == "transparent":
+            transparent_mesh_indices.add(m_idx)
         if opacity < 0.85:
             any_xray = True
 
-        if sh_model != "flat":
+        if sh_model != "flat" and opacity > 0.01:
             base_rgb = sh_p.get_rgb("base_color", "#B7D2F0")
             hi_rgb = sh_p.get_rgb("highlight_color", "#F4F9FF")
             sh_rgb = sh_p.get_rgb("shadow_color", "#3E6FAE")
@@ -1373,17 +1595,35 @@ def _render_3d_panel(
                     "opacity": opacity,
                 },
             ))
+        elif sh_model == "flat" and mesh.flat_fill_polygon is not None and opacity > 0.01:
+            # Pure vector flat-filled interior disk (e.g. Hatcher B/W gray meridian disks)
+            proj_poly = [cam.project(v) for v in mesh.flat_fill_polygon]
+            rpanel.polylines.append(
+                DrawPolyline(
+                    points=[(p[0], p[1]) for p in proj_poly],
+                    closed=True,
+                    stroke="none",
+                    stroke_width=0.0,
+                    fill=sh_p.get_color("base_color", "#D4D4D4"),
+                    opacity=opacity,
+                    z_order=5.0,
+                )
+            )
 
     # Project optional face patches
     proj_patches = [(fp, [cam.project(v) for v in fp.verts]) for fp in scene.face_patches]
 
     # --- Layer 1: Smooth Phong / X-Ray Surface Shading Raster ----------------
     if shaded_meshes:
-        raster = _rasterize_shaded_meshes(shaded_meshes, proj_patches, vp_x, vp_y, vp_w, vp_h, supersample=1.35)
+        ss = 1.75 if any(m.is_immersion for m, _, _, _ in shaded_meshes) else 1.35
+        raster = _rasterize_shaded_meshes(shaded_meshes, proj_patches, vp_x, vp_y, vp_w, vp_h, supersample=ss)
         if raster is not None:
             rpanel.raster_layers.append(raster)
 
     # --- Layer 1.5: Sparse Depth-Cued Isoparametric Guide Ribs (Immersions) --
+    sil_exclude: Optional[set[int]] = transparent_mesh_indices if transparent_mesh_indices else None
+    crossing_for_gaps: List[_CrossingChain] = []
+
     for mesh, _, _ in proj_meshes:
         if not (mesh.is_immersion and mesh.guide_curves):
             continue
@@ -1392,7 +1632,9 @@ def _render_3d_panel(
         if g_vis_p.is_hidden() and g_hid_p.is_hidden():
             continue
         for g_pts, g_closed in mesh.guide_curves:
-            gv_c, gh_c = _split_polyline_by_visibility(g_pts, g_closed, cam, occ, bias=0.085)
+            gv_c, gh_c = _split_polyline_by_visibility(
+                g_pts, g_closed, cam, occ, bias=0.085, exclude_meshes=sil_exclude
+            )
             if not g_hid_p.is_hidden() and g_hid_p.first("stroke") is not None:
                 for ch in gh_c:
                     rpanel.polylines.append(
@@ -1425,17 +1667,24 @@ def _render_3d_panel(
         if not mesh.skip_silhouette:
             sil_vis_p = style.query(("Silhouette",), role=mesh.role, tags=mesh.tags, states=("visible",))
             sil_hid_p = style.query(("Silhouette",), role=mesh.role, tags=mesh.tags, states=("hidden",))
+            sil_und_p = style.query(("Silhouette",), role=mesh.role, tags=mesh.tags, states=("under",))
+            sil_gap_w = sil_und_p.get_px("gap_width", 0.0) if sil_und_p.first("gap_width") is not None else 0.0
+            sil_gap_c = sil_und_p.get_color("gap_color", bg)
             if not (sil_vis_p.is_hidden() and sil_hid_p.is_hidden()):
                 sil_chains_3d = _extract_smooth_silhouette_chains(mesh, cam, cn, pv)
-                sil_bias = 0.24 if "knot_tube" in mesh.tags else 0.22
+                sil_bias = 0.24 if "knot_tube" in mesh.tags else (0.14 if mesh.is_immersion else 0.22)
+                min_sil_px = 7.5 if mesh.is_immersion else 0.0
                 for ch3 in sil_chains_3d:
-                    vis_parts, hid_parts = _split_projected_chain_by_occ_both(ch3, occ, bias=sil_bias)
+                    vis_parts_3d, hid_parts_3d = _split_projected_chain_by_occ_both_3d(
+                        ch3, occ, bias=sil_bias, exclude_meshes=sil_exclude
+                    )
                     if not sil_hid_p.is_hidden() and sil_hid_p.first("stroke") is not None:
                         h_str = sil_hid_p.get_color("stroke", "#94A8C0")
                         h_w = sil_hid_p.get_px("stroke_width", 0.72)
                         h_dash = sil_hid_p.get_dash_px()
-                        for pts2 in hid_parts:
-                            if len(pts2) >= 2:
+                        for pts3 in hid_parts_3d:
+                            pts2 = [(p[0], p[1]) for p in pts3]
+                            if len(pts2) >= 2 and _polyline_len_2d(pts2) >= min_sil_px:
                                 rpanel.polylines.append(
                                     DrawPolyline(
                                         points=pts2,
@@ -1454,8 +1703,9 @@ def _render_3d_panel(
                         v_w = sil_vis_p.get_px("stroke_width", 1.4)
                         v_join = sil_vis_p.get_str("line_join", "round")
                         v_cap = sil_vis_p.get_str("line_cap", "round")
-                        for pts2 in vis_parts:
-                            if len(pts2) >= 2:
+                        for pts3 in vis_parts_3d:
+                            pts2 = [(p[0], p[1]) for p in pts3]
+                            if len(pts2) >= 2 and _polyline_len_2d(pts2) >= min_sil_px:
                                 rpanel.polylines.append(
                                     DrawPolyline(
                                         points=pts2,
@@ -1468,12 +1718,29 @@ def _render_3d_panel(
                                         z_order=20.0,
                                     )
                                 )
+                                if sil_gap_w > 0.0:
+                                    crossing_for_gaps.append(
+                                        _CrossingChain(
+                                            points=pts3,
+                                            gap_width=sil_gap_w,
+                                            gap_color=sil_gap_c,
+                                            stroke_width=v_w,
+                                            stroke_color=v_str,
+                                            dash_array=None,
+                                            base_z=20.0,
+                                            owner_id=mesh.entity_id,
+                                            host_id=mesh.entity_id,
+                                            is_silhouette=True,
+                                        )
+                                    )
 
         # Open boundary loops \partial M (e.g. flared cuffs of Sigma_{2,1}, Sigma_{3,2})
         for bloop in mesh.boundary_loops:
             b_vis_p = style.query(("Boundary",), role=mesh.role, tags=mesh.tags, states=("visible",))
             b_hid_p = style.query(("Boundary",), role=mesh.role, tags=mesh.tags, states=("hidden",))
-            vis_c, hid_c = _split_polyline_by_visibility(bloop, True, cam, occ, bias=0.05)
+            vis_c, hid_c = _split_polyline_by_visibility(
+                bloop, True, cam, occ, bias=0.05, exclude_meshes=sil_exclude
+            )
             if not b_hid_p.is_hidden():
                 for ch in hid_c:
                     rpanel.polylines.append(
@@ -1499,10 +1766,10 @@ def _render_3d_panel(
                     )
 
     # --- Layer 3: Submanifold Curves, Triangulation Edges, Self-Intersections & Spines ---
-    visible_for_gaps: List[Tuple[List[Vec3], float, str, float, str, Optional[List[float]]]] = []
     placed_labels: List[Vec2] = []
     vp_center = (vp_x + 0.5 * vp_w, vp_y + 0.5 * vp_h)
     vp_bounds = (vp_x, vp_y, vp_x + vp_w, vp_y + vp_h)
+    is_mono_panel = _is_monochrome_style(style)
 
     for curve in eff_curves:
         vis_p = style.query(curve.selector_path, role=curve.role, tags=curve.tags, states=("visible",))
@@ -1513,9 +1780,27 @@ def _render_3d_panel(
         is_spatial = curve.selector_path[0] == "SpatialGraph"
         use_backface = (curve.surface_normals is not None) and (not is_self_int) and (not is_spatial)
 
+        # Transparent shells do NOT hide curves inside/behind them, while curves attached
+        # to a transparent shell still self-occlude cleanly against their own host surface!
+        # Conversely, in multi-opaque-mesh scenes (e.g. tangent sphere rings), curves hidden
+        # behind a DIFFERENT opaque mesh are culled rather than bleeding through as dashed lines.
+        curve_exclude: Optional[set[int]] = None
+        cull_exclude: Optional[set[int]] = None
+        host_idx = mesh_id_to_idx.get(curve.host_surface_id) if curve.host_surface_id else None
+        if transparent_mesh_indices:
+            if host_idx is not None and host_idx in transparent_mesh_indices:
+                rem = transparent_mesh_indices - {host_idx}
+                curve_exclude = rem if rem else None
+            else:
+                curve_exclude = transparent_mesh_indices
+
+        opaque_indices = {i for i in range(len(eff_meshes)) if i not in transparent_mesh_indices}
+        if host_idx is not None and host_idx in opaque_indices and len(opaque_indices) >= 2:
+            cull_exclude = transparent_mesh_indices | {host_idx}
+
         # ALWAYS run real exact Multi-Layer HLR so both opaque B/W and translucent X-ray
         # display strict front-solid / back-dashed spatial depth cues!
-        curve_bias = 0.115 if is_self_int else (0.045 if is_spatial else 0.055)
+        curve_bias = 0.065 if is_self_int else (0.045 if is_spatial else 0.055)
         vis_chains, hid_chains = _split_polyline_by_visibility(
             curve.points,
             curve.closed,
@@ -1524,9 +1809,14 @@ def _render_3d_panel(
             normals_3d=curve.surface_normals,
             bias=curve_bias,
             backface_cull=use_backface,
+            exclude_meshes=curve_exclude,
+            cull_exclude_meshes=cull_exclude,
         )
 
-        # Hidden segments (dashed back-side lines in Hatcher style; skipped if visibility: hidden in modern_shaded)
+        gap_w = und_p.get_px("gap_width", 0.0) if und_p.first("gap_width") is not None else 0.0
+        gap_c = und_p.get_color("gap_color", bg)
+
+        # Hidden segments (dashed back-side lines; spatial graphs & shell curves participate in 3D crossing white-gaps!)
         if not hid_p.is_hidden():
             h_stroke = hid_p.get_color("stroke", "#555555")
             h_w = hid_p.get_px("stroke_width", 0.85)
@@ -1543,16 +1833,29 @@ def _render_3d_panel(
                         z_order=10.0,
                     )
                 )
+                if gap_w > 0.0 and (is_spatial or (bool(transparent_mesh_indices) and curve.host_surface_id is not None)):
+                    crossing_for_gaps.append(
+                        _CrossingChain(
+                            points=ch,
+                            gap_width=gap_w,
+                            gap_color=gap_c,
+                            stroke_width=h_w,
+                            stroke_color=h_stroke,
+                            dash_array=h_dash,
+                            base_z=10.0,
+                            owner_id=curve.entity_id,
+                            host_id=curve.host_surface_id,
+                            is_silhouette=False,
+                        )
+                    )
 
         # Visible segments
+        v_stroke = vis_p.get_color("stroke", "#000000")
         if not vis_p.is_hidden():
-            v_stroke = vis_p.get_color("stroke", "#000000")
             v_w = vis_p.get_px("stroke_width", 1.3)
             v_dash = vis_p.get_dash_px()
             v_cap = vis_p.get_str("line_cap", "round")
             z_ord = 30.0 if curve.role == "emphasis" else (28.0 if is_spatial or is_self_int else 25.0)
-            gap_w = und_p.get_px("gap_width", 0.0) if und_p.first("gap_width") is not None else 0.0
-            gap_c = und_p.get_color("gap_color", bg)
 
             for ch in vis_chains:
                 rpanel.polylines.append(
@@ -1567,28 +1870,51 @@ def _render_3d_panel(
                     )
                 )
                 if gap_w > 0.0 and curve.selector_path != ("Submanifold", "Edge"):
-                    visible_for_gaps.append((ch, gap_w, gap_c, v_w, v_stroke, v_dash))
+                    crossing_for_gaps.append(
+                        _CrossingChain(
+                            points=ch,
+                            gap_width=gap_w,
+                            gap_color=gap_c,
+                            stroke_width=v_w,
+                            stroke_color=v_stroke,
+                            dash_array=v_dash,
+                            base_z=z_ord,
+                            owner_id=curve.entity_id,
+                            host_id=curve.host_surface_id,
+                            is_silhouette=False,
+                        )
+                    )
 
-        # Place annotation label if requested
+        # Place annotation label if requested (match component stroke color in color styles)
         if curve.label_latex:
             lbl_chains = [[(p[0], p[1]) for p in ch] for ch in (vis_chains or hid_chains)]
-            lpos = _pick_label_position(lbl_chains, vp_center, placed_labels, vp_bounds)
+            prefer_outer = ("cover_lift" in curve.tags) or ("outer_label" in curve.tags) or ("knot_tube" in curve.tags)
+            lpos = _pick_label_position(
+                lbl_chains,
+                vp_center,
+                placed_labels,
+                vp_bounds,
+                offset_px=34.0 if "cover_lift" in curve.tags else (24.0 if ("outer_label" in curve.tags) else (18.0 if "knot_tube" in curve.tags else 15.0)),
+                prefer_radial_outer=prefer_outer,
+            )
             if lpos is not None:
                 placed_labels.append(lpos)
+                use_curve_col = (not is_mono_panel) and (is_spatial or is_self_int)
+                l_col = v_stroke if use_curve_col else lbl_p.get_color("color", "#000000")
                 rpanel.labels.append(
                     DrawLabel(
                         x=lpos[0],
                         y=lpos[1],
                         latex=curve.label_latex,
                         font_size=lbl_p.get_px("font_size", 10.0),
-                        color=lbl_p.get_color("color", "#000000"),
+                        color=l_col,
                         halo_color=lbl_p.get_color("halo_color", "#FFFFFF"),
                         halo_width=lbl_p.get_px("halo_width", 1.8),
                     )
                 )
 
-    # Emit crisp HLR white-gap crossing bridges
-    _emit_crossing_white_gaps(visible_for_gaps, rpanel.polylines)
+    # Emit crisp HLR white-gap crossing bridges across visible & spatial hidden strands
+    _emit_crossing_white_gaps(crossing_for_gaps, rpanel.polylines, translucent_bg=bool(shaded_meshes))
 
     # --- Layer 4: Foreground Vertices & Triple Points (with Crisp White Halos) ---
     for pt in scene.points:
@@ -1597,7 +1923,9 @@ def _render_3d_panel(
         proj = cam.project(pt.pos)
 
         is_vis = True
-        if not any_xray:
+        pt_host_idx = mesh_id_to_idx.get(pt.host_surface_id) if pt.host_surface_id else None
+        pt_on_trans = (pt_host_idx is not None and pt_host_idx in transparent_mesh_indices)
+        if not any_xray and not pt_on_trans:
             clamp = vis_p.get_str("silhouette_clamp", "")
             if pt.surface_normal is not None:
                 nc = cam.normal_to_cam(pt.surface_normal)
@@ -1609,7 +1937,13 @@ def _render_3d_panel(
                 thresh = -0.14 if clamp == "keep_visible" else -0.02
                 if ndv < thresh:
                     is_vis = False
-            if is_vis and occ.is_occluded(proj[0], proj[1], proj[2], bias=0.14 if clamp == "keep_visible" else 0.05):
+            if is_vis and occ.is_occluded(
+                proj[0],
+                proj[1],
+                proj[2],
+                bias=0.14 if clamp == "keep_visible" else 0.05,
+                exclude_meshes=sil_exclude,
+            ):
                 is_vis = False
 
         active_p = vis_p if is_vis else hid_p
@@ -1626,6 +1960,76 @@ def _render_3d_panel(
                 z_order=50.0,
             )
         )
+        if pt.label_latex and is_vis:
+            min_xb, min_yb, max_xb, max_yb = vp_bounds
+            if pt.surface_normal is not None:
+                p_out = cam.project((
+                    pt.pos[0] + 0.25 * pt.surface_normal[0],
+                    pt.pos[1] + 0.25 * pt.surface_normal[1],
+                    pt.pos[2] + 0.25 * pt.surface_normal[2],
+                ))
+                dx_o, dy_o = p_out[0] - proj[0], p_out[1] - proj[1]
+                dl_o = math.hypot(dx_o, dy_o)
+                if dl_o > 1e-4:
+                    lx_p = proj[0] + 15.0 * (dx_o / dl_o)
+                    ly_p = proj[1] + 15.0 * (dy_o / dl_o)
+                else:
+                    lx_p, ly_p = proj[0] - 15.0, proj[1] + 12.0
+            else:
+                cand_offs = [(0.0, 23.0), (0.0, -23.0), (-16.0, 16.0), (16.0, 16.0)]
+                best_p = (proj[0], proj[1] + 23.0)
+                best_d = -1.0
+                for ox, oy in cand_offs:
+                    cx_c = max(min_xb + 14.0, min(max_xb - 14.0, proj[0] + ox))
+                    cy_c = max(min_yb + 14.0, min(max_yb - 14.0, proj[1] + oy))
+                    md = min((math.hypot(cx_c - q[0], cy_c - q[1]) for q in placed_labels), default=999.0)
+                    if md > best_d:
+                        best_d = md
+                        best_p = (cx_c, cy_c)
+                lx_p, ly_p = best_p
+            lx_p = max(min_xb + 14.0, min(max_xb - 14.0, lx_p))
+            ly_p = max(min_yb + 14.0, min(max_yb - 14.0, ly_p))
+            placed_labels.append((lx_p, ly_p))
+            rpanel.labels.append(
+                DrawLabel(
+                    x=lx_p,
+                    y=ly_p,
+                    latex=pt.label_latex,
+                    font_size=lbl_p.get_px("font_size", 10.0),
+                    color=lbl_p.get_color("color", "#000000"),
+                    halo_color=lbl_p.get_color("halo_color", "#FFFFFF"),
+                    halo_width=lbl_p.get_px("halo_width", 1.8),
+                )
+            )
+
+    # In-scene component labels for 1D knot/link components (unified across shaded & monochrome presets)
+    for kt in comp_tube_labels:
+        if not kt.component_label_latex:
+            continue
+        proj_c = [(p[0], p[1]) for p in (cam.project(v) for v in kt.centerline)]
+        lpos = _pick_label_position(
+            [proj_c],
+            vp_center,
+            placed_labels,
+            vp_bounds,
+            offset_px=20.0,
+            prefer_radial_outer=True,
+        )
+        if lpos is not None:
+            placed_labels.append(lpos)
+            edge_p = style.query(("SpatialGraph", "Edge"), role=kt.role, tags=kt.tags, states=("visible",))
+            l_col = lbl_p.get_color("color", "#000000") if is_mono_panel else edge_p.get_color("stroke", "#1B56A8")
+            rpanel.labels.append(
+                DrawLabel(
+                    x=lpos[0],
+                    y=lpos[1],
+                    latex=kt.component_label_latex,
+                    font_size=lbl_p.get_px("font_size", 10.0),
+                    color=l_col,
+                    halo_color=lbl_p.get_color("halo_color", "#FFFFFF"),
+                    halo_width=lbl_p.get_px("halo_width", 2.0),
+                )
+            )
 
     # Place clean centered bottom captions for 3D knot/link annotations
     if bottom_knot_labels:
@@ -1777,6 +2181,23 @@ def _render_planar_diagram_panel(
                         z_order=25.0,
                     )
                 )
+
+        # Optional per-component annotations (e.g., C_ext / C_in binding Panel 2 -> Panel 3)
+        for pos2, clbl, c_idx in pd.component_labels:
+            lx, ly = to_px(pos2)
+            lx = max(sx0 + 24.0, min(sx0 + slot_w - 24.0, lx))
+            ly = max(py + title_h + 14.0, min(py + ph - 32.0, ly))
+            rpanel.labels.append(
+                DrawLabel(
+                    x=lx,
+                    y=ly,
+                    latex=clbl,
+                    font_size=lbl_p.get_px("font_size", 10.0),
+                    color=comp_stroke(c_idx),
+                    halo_color=lbl_p.get_color("halo_color", "#FFFFFF"),
+                    halo_width=lbl_p.get_px("halo_width", 1.8),
+                )
+            )
 
         if pd.label_latex:
             rpanel.labels.append(
@@ -2097,7 +2518,7 @@ def _render_fundamental_polygon_panel(
     is_mono = _is_monochrome_style(style)
     bw_stroke = style.query(("Boundary",), states=("visible",)).get_color("stroke", "#000000")
     bw_fill = style.query(("Surface", "Shading")).get_color("base_color", "#FFFFFF")
-    color_palette = ["#C62828", "#1565C0", "#1E7E4C", "#6D28D9", "#B45309", "#0E7490"]
+    color_palette = ["#CC4425", "#1B56A8", "#1F7A52", "#6C4BA6", "#B86B19", "#1B7A8C"]
     n_p = len(polys)
     slot_w = pw / n_p
 
@@ -2108,8 +2529,8 @@ def _render_fundamental_polygon_panel(
 
         pts_px = [(scx + v[0] * (rad / 1.15), scy - v[1] * (rad / 1.15)) for v in poly.vertices]
 
-        # Polygon interior fill strictly governed by active stylesheet
-        poly_fill = bw_fill if is_mono else ("#F4F7FB" if poly.orientable else "#FDF4F4")
+        # Polygon interior fill strictly governed by active stylesheet (harmonized with modern_shaded sky-blue)
+        poly_fill = bw_fill if is_mono else ("#EBF3FC" if poly.orientable else "#F6EEF0")
         rpanel.polylines.append(
             DrawPolyline(
                 points=pts_px,
@@ -2224,6 +2645,26 @@ def _parse_layout(layout: str, n_panels: int) -> Tuple[int, int]:
     return (1, max(1, n_panels))
 
 
+def _estimate_scene_aspect(scene: PanelScene) -> float:
+    """Estimate projected height/width ratio of a 3D scene for compact diagram row sizing."""
+    pts: List[Vec3] = []
+    for m in scene.meshes:
+        step = max(1, len(m.verts) // 160)
+        pts.extend(m.verts[::step])
+    for c in scene.curves:
+        pts.extend(c.points[::max(1, len(c.points) // 48)])
+    if not pts:
+        return 0.78
+    cx = 0.5 * (min(p[0] for p in pts) + max(p[0] for p in pts))
+    cy = 0.5 * (min(p[1] for p in pts) + max(p[1] for p in pts))
+    cz = 0.5 * (min(p[2] for p in pts) + max(p[2] for p in pts))
+    cam = Camera3D((cx, cy, cz), scene.default_azimuth_deg, scene.default_elevation_deg, projection="orthographic")
+    raw = [cam.project_raw(p) for p in pts]
+    w = max(1e-4, max(p[0] for p in raw) - min(p[0] for p in raw))
+    h = max(1e-4, max(p[1] for p in raw) - min(p[1] for p in raw))
+    return h / w
+
+
 def render_ir_figure(
     ir: IRProgram,
     figure_index: int = 0,
@@ -2240,25 +2681,71 @@ def render_ir_figure(
 
     n_panels = max(1, len(fig.panels))
     rows, cols = _parse_layout(fig.layout, n_panels)
-    # Give single-panel figures a generous aspect ratio; multi-panel slightly more compact per panel
-    pw = panel_width if cols == 1 else (410.0 if cols == 2 else 360.0)
-    ph = panel_height if cols == 1 else (350.0 if cols == 2 else 330.0)
-    gap = 14.0 if n_panels > 1 else 0.0
-    margin = 10.0
+    scenes = [realize_panel_scene(ir, panel) for panel in fig.panels]
 
-    fig_w = cols * pw + (cols - 1) * gap + 2.0 * margin
-    fig_h = rows * ph + (rows - 1) * gap + 2.0 * margin
+    is_diagram = (not fig.show_frames) or bool(fig.arrows)
+    if is_diagram and fig.arrows:
+        margin = 14.0
+        if cols == 1 and rows >= 2:
+            # Vertical diagram (e.g. covering space p: Sigma_11 -> Sigma_3) with adaptive row heights
+            col_widths = [390.0]
+            gap_x = 0.0
+            gap_y = 76.0
+            row_heights = []
+            for r in range(rows):
+                sc_r = scenes[r] if r < len(scenes) else PanelScene(mode="3d")
+                asp = _estimate_scene_aspect(sc_r)
+                cap_extra = 28.0 if (r < len(fig.panels) and fig.panels[r].caption_latex) else 0.0
+                rh = max(145.0, min(390.0, 390.0 * asp + 36.0 + cap_extra))
+                row_heights.append(rh)
+        elif rows == 1 and cols >= 2:
+            # Horizontal sequence diagram (e.g. X -> Y <- Z -> W)
+            pw_d = 248.0 if cols >= 4 else (305.0 if cols == 3 else 370.0)
+            ph_d = 235.0 if cols >= 4 else (275.0 if cols == 3 else 320.0)
+            col_widths = [pw_d] * cols
+            row_heights = [ph_d]
+            gap_x = 58.0
+            gap_y = 0.0
+        else:
+            col_widths = [300.0] * cols
+            row_heights = [270.0] * rows
+            gap_x = 56.0
+            gap_y = 66.0
+    else:
+        pw = panel_width if cols == 1 else (410.0 if cols == 2 else 360.0)
+        ph = panel_height if cols == 1 else (350.0 if cols == 2 else 330.0)
+        gap_x = 14.0 if n_panels > 1 else 0.0
+        gap_y = 14.0 if n_panels > 1 else 0.0
+        margin = 10.0
+        col_widths = [pw] * cols
+        row_heights = [ph] * rows
+
+    col_xs: List[float] = []
+    cur_x = margin
+    for c in range(cols):
+        col_xs.append(cur_x)
+        cur_x += col_widths[c] + gap_x
+    row_ys: List[float] = []
+    cur_y = margin
+    for r in range(rows):
+        row_ys.append(cur_y)
+        cur_y += row_heights[r] + gap_y
+
+    fig_w = sum(col_widths) + max(0, cols - 1) * gap_x + 2.0 * margin
+    fig_h = sum(row_heights) + max(0, rows - 1) * gap_y + 2.0 * margin
 
     base_style = reg.resolve(base_preset)
     fig_bg = base_style.query(("Canvas",)).get_color("background", "#FFFFFF")
 
-    rfig = RenderedFigure(width=fig_w, height=fig_h, background=fig_bg)
+    rfig = RenderedFigure(width=fig_w, height=fig_h, background=fig_bg, show_frames=fig.show_frames)
 
     for idx, panel in enumerate(fig.panels):
         r = idx // cols
         c = idx % cols
-        px = margin + c * (pw + gap)
-        py = margin + r * (ph + gap)
+        px = col_xs[c]
+        py = row_ys[r]
+        pw_i = col_widths[c]
+        ph_i = row_heights[r]
 
         if style_override:
             p_style = base_style
@@ -2267,22 +2754,82 @@ def render_ir_figure(
         else:
             p_style = base_style
 
-        scene = realize_panel_scene(ir, panel)
+        scene = scenes[idx]
         if scene.mode == "braid":
-            rp = _render_braid_panel(scene, p_style, panel, px, py, pw, ph)
+            rp = _render_braid_panel(scene, p_style, panel, px, py, pw_i, ph_i)
         elif scene.mode == "planar_diagram":
-            rp = _render_planar_diagram_panel(scene, p_style, panel, px, py, pw, ph)
+            rp = _render_planar_diagram_panel(scene, p_style, panel, px, py, pw_i, ph_i)
         elif scene.mode == "fundamental_polygon":
-            rp = _render_fundamental_polygon_panel(scene, p_style, panel, px, py, pw, ph)
+            rp = _render_fundamental_polygon_panel(scene, p_style, panel, px, py, pw_i, ph_i)
         else:
-            rp = _render_3d_panel(scene, p_style, panel, px, py, pw, ph)
+            rp = _render_3d_panel(scene, p_style, panel, px, py, pw_i, ph_i)
         rfig.panels.append(rp)
+
+    # Synthesize inter-panel diagram arrows (Capability 5)
+    is_mono = _is_monochrome_style(base_style)
+    ar_color = "#000000" if is_mono else "#132842"
+    for arr in fig.arrows:
+        if not (0 <= arr.src_panel < len(rfig.panels) and 0 <= arr.dst_panel < len(rfig.panels)):
+            continue
+        ps = rfig.panels[arr.src_panel]
+        pd = rfig.panels[arr.dst_panel]
+        sr, sc = arr.src_panel // cols, arr.src_panel % cols
+        dr, dc = arr.dst_panel // cols, arr.dst_panel % cols
+        cap_s = 28.0 if ps.caption_latex else 0.0
+        cap_d = 28.0 if pd.caption_latex else 0.0
+        scx, scy = ps.x + 0.5 * ps.width, ps.y + 0.5 * (ps.height - cap_s)
+        dcx, dcy = pd.x + 0.5 * pd.width, pd.y + 0.5 * (pd.height - cap_d)
+
+        if sr == dr:
+            # Horizontal arrow (left-to-right or right-to-left)
+            y_mid = 0.5 * (scy + dcy)
+            if dc > sc:
+                ax0, ax1 = ps.x + ps.width + 7.0, pd.x - 7.0
+            else:
+                ax0, ax1 = ps.x - 7.0, pd.x + pd.width + 7.0
+            ay0 = ay1 = y_mid
+            lx, ly = 0.5 * (ax0 + ax1), y_mid - 15.0
+        elif sc == dc:
+            # Vertical arrow (top-to-bottom or bottom-to-top)
+            x_mid = 0.5 * (scx + dcx)
+            if dr > sr:
+                ay0, ay1 = ps.y + ps.height + 6.0, pd.y - 6.0
+            else:
+                ay0, ay1 = ps.y - 6.0, pd.y + pd.height + 6.0
+            ax0 = ax1 = x_mid
+            lx, ly = x_mid + 20.0, 0.5 * (ay0 + ay1)
+        else:
+            # General diagonal arrow
+            vx, vy = dcx - scx, dcy - scy
+            vl = max(1e-4, math.hypot(vx, vy))
+            ux, uy = vx / vl, vy / vl
+            ax0, ay0 = scx + ux * (0.45 * ps.width), scy + uy * (0.45 * ps.height)
+            ax1, ay1 = dcx - ux * (0.45 * pd.width), dcy - uy * (0.45 * pd.height)
+            lx, ly = 0.5 * (ax0 + ax1) - uy * 16.0, 0.5 * (ay0 + ay1) + ux * 16.0
+
+        rfig.arrows.append(
+            DrawArrow(
+                x0=ax0,
+                y0=ay0,
+                x1=ax1,
+                y1=ay1,
+                stroke=ar_color,
+                stroke_width=2.15,
+                head_len=12.0,
+                head_half_w=4.3,
+                label_latex=arr.label_latex,
+                label_x=lx,
+                label_y=ly,
+                label_font_size=14.0,
+                label_color=ar_color,
+            )
+        )
 
     return rfig
 
 
 # ============================================================================
-# LaTeX Math String -> Publication SVG <tspan> Formatter
+# LaTeX Math String -> Publication SVG <tspan> Formatter (Pure-Python Fallback)
 # ============================================================================
 
 _LATEX_SYMBOLS: Dict[str, str] = {
@@ -2297,32 +2844,97 @@ _LATEX_SYMBOLS: Dict[str, str] = {
     r"\Psi": "Ψ", r"\Omega": "Ω",
     r"\partial": "∂", r"\subset": "⊂", r"\subseteq": "⊆", r"\in": "∈",
     r"\setminus": "∖", r"\times": "×", r"\circ": "∘", r"\sim": "∼",
-    r"\cong": "≅", r"\sqcup": "⊔", r"\amalg": "⨿", r"\pm": "±", r"\neq": "≠",
-    r"\det": "det", r"\gcd": "gcd",
-    r"\looparrowright": "↪", r"\hookrightarrow": "↪", r"\to": "→",
+    r"\simeq": "≃", r"\approx": "≈", r"\equiv": "≡", r"\cong": "≅",
+    r"\sqcup": "⊔", r"\amalg": "⨿", r"\cup": "∪", r"\cap": "∩",
+    r"\pm": "±", r"\neq": "≠", r"\le": "≤", r"\leq": "≤", r"\ge": "≥", r"\geq": "≥",
+    r"\emptyset": "∅", r"\varnothing": "∅", r"\infty": "∞",
+    r"\cdot": "·", r"\cdots": "⋯", r"\ldots": "…", r"\dots": "…",
+    r"\langle": "⟨", r"\rangle": "⟩", r"\oplus": "⊕", r"\otimes": "⊗",
+    r"\nabla": "∇", r"\forall": "∀", r"\exists": "∃", r"\neg": "¬",
+    r"\wedge": "∧", r"\vee": "∨", r"\mid": "∣", r"\parallel": "∥", r"\perp": "⊥",
+    r"\coloneqq": "≔",
+    r"\looparrowright": "↬", r"\looparrowleft": "↫",
+    r"\hookrightarrow": "↪", r"\twoheadrightarrow": "↠",
+    r"\mapsto": "↦", r"\longrightarrow": "⟶", r"\longleftarrow": "⟵",
+    r"\leftrightarrow": "↔", r"\Rightarrow": "⇒", r"\Leftarrow": "⇐",
+    r"\Leftrightarrow": "⇔", r"\iff": "⟺", r"\implies": "⟹",
+    r"\to": "→", r"\rightarrow": "→", r"\leftarrow": "←",
     r"\#": "#", r"\&": "&", r"\conn": "#",
 }
 
+_UPRIGHT_MATH_OPS = frozenset({
+    r"\det", r"\gcd", r"\sin", r"\cos", r"\tan", r"\log", r"\ln",
+    r"\exp", r"\dim", r"\ker", r"\hom", r"\deg", r"\min", r"\max",
+})
+
 _BB_MAP = {"R": "ℝ", "T": "𝕋", "S": "𝕊", "D": "𝔻", "B": "𝔹", "K": "𝕂", "M": "𝕄", "I": "𝕀", "Z": "ℤ", "RP": "ℝP"}
+
+_RM_OPEN = "\x00"
+_RM_CLOSE = "\x01"
+_MACRO_TOKEN_RE = re.compile(r"\\(?:[A-Za-z]+|[^A-Za-z\s])")
 
 
 def _replace_latex_macros(s: str) -> str:
     s = re.sub(r"\\mathbb\{([A-Za-z]+)\}", lambda m: _BB_MAP.get(m.group(1), m.group(1)), s)
-    s = re.sub(r"\\(?:text|mathrm|mathsf)\{([^}]*)\}", r"\1", s)
-    for k, v in sorted(_LATEX_SYMBOLS.items(), key=lambda kv: len(kv[0]), reverse=True):
-        s = s.replace(k, v)
+    s = re.sub(
+        r"\\(?:text|mathrm|mathsf|operatorname)\{([^}]*)\}",
+        lambda m: f"{_RM_OPEN}{m.group(1)}{_RM_CLOSE}",
+        s,
+    )
     s = re.sub(r"\\widehat\{([^}]+)\}", lambda m: m.group(1) + "\u0302", s)
     s = re.sub(r"\\(?:overline|bar)\{([^}_]+)(_\{[^}]*\}|_.)?\}", lambda m: m.group(1) + "\u0304" + (m.group(2) or ""), s)
-    return s
+
+    def _sub_macro(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        if tok in _UPRIGHT_MATH_OPS:
+            return f"{_RM_OPEN}{tok[1:]}{_RM_CLOSE}"
+        return _LATEX_SYMBOLS.get(tok, tok)
+
+    return _MACRO_TOKEN_RE.sub(_sub_macro, s)
 
 
-def _latex_to_svg_tspans(raw: str) -> str:
-    """Convert inline LaTeX math strings into crisp publication SVG <tspan> markup."""
-    s = _replace_latex_macros(raw.strip())
+def _format_plain_run(seg: str, in_math: bool) -> str:
+    """Format a plain text/math run, preserving upright spans inside math mode."""
+    out: List[str] = []
+    i = 0
+    n = len(seg)
+    while i < n:
+        if seg[i] == _RM_OPEN:
+            end = seg.find(_RM_CLOSE, i + 1)
+            if end < 0:
+                end = n
+            inner = seg[i + 1 : end]
+            if in_math:
+                out.append(f'<tspan font-style="normal">{html.escape(inner)}</tspan>')
+            else:
+                out.append(html.escape(inner))
+            i = end + 1
+            continue
+        if seg[i] == _RM_CLOSE:
+            i += 1
+            continue
+        j = i
+        while j < n and seg[j] not in (_RM_OPEN, _RM_CLOSE):
+            j += 1
+        chunk = seg[i:j]
+        if in_math:
+            buf: List[str] = []
+            for c in chunk:
+                if "A" <= c <= "Z" or "a" <= c <= "z":
+                    buf.append(f'<tspan font-style="italic">{html.escape(c)}</tspan>')
+                else:
+                    buf.append(html.escape(c))
+            out.append("".join(buf))
+        else:
+            out.append(html.escape(chunk))
+        i = j
+    return "".join(out)
+
+
+def _render_svg_tspans_inner(s: str, in_math: bool) -> str:
     out: List[str] = []
     i = 0
     n = len(s)
-    in_math = False
 
     def read_group(pos: int) -> Tuple[str, int]:
         if pos < n and s[pos] == "{":
@@ -2335,6 +2947,10 @@ def _latex_to_svg_tspans(raw: str) -> str:
                     depth -= 1
                 j += 1
             return s[pos + 1 : j - 1], j
+        if pos < n and s[pos] == _RM_OPEN:
+            end = s.find(_RM_CLOSE, pos + 1)
+            if end >= 0:
+                return s[pos : end + 1], end + 1
         if pos < n:
             return s[pos], pos + 1
         return "", pos
@@ -2347,33 +2963,27 @@ def _latex_to_svg_tspans(raw: str) -> str:
             continue
         if ch == "_" and i + 1 < n:
             grp, i = read_group(i + 1)
-            grp_clean = _replace_latex_macros(grp)
-            out.append(f'<tspan baseline-shift="-24%" font-size="72%">{html.escape(grp_clean)}</tspan>')
+            inner = _render_svg_tspans_inner(grp, in_math=in_math)
+            out.append(f'<tspan baseline-shift="-24%" font-size="72%">{inner}</tspan>')
             continue
         if ch == "^" and i + 1 < n:
             grp, i = read_group(i + 1)
-            grp_clean = _replace_latex_macros(grp)
-            out.append(f'<tspan baseline-shift="36%" font-size="72%">{html.escape(grp_clean)}</tspan>')
+            inner = _render_svg_tspans_inner(grp, in_math=in_math)
+            out.append(f'<tspan baseline-shift="36%" font-size="72%">{inner}</tspan>')
             continue
-        # Collect plain run until next $, _, ^
         j = i
         while j < n and s[j] not in "$_^":
             j += 1
-        seg = s[i:j]
-        if in_math:
-            # Italicize single Latin math letters cleanly
-            buf: List[str] = []
-            for c in seg:
-                if "A" <= c <= "Z" or "a" <= c <= "z":
-                    buf.append(f'<tspan font-style="italic">{html.escape(c)}</tspan>')
-                else:
-                    buf.append(html.escape(c))
-            out.append("".join(buf))
-        else:
-            out.append(html.escape(seg))
+        out.append(_format_plain_run(s[i:j], in_math=in_math))
         i = j
 
     return "".join(out)
+
+
+def _latex_to_svg_tspans(raw: str) -> str:
+    """Convert inline LaTeX math strings into crisp publication SVG <tspan> markup."""
+    s = _replace_latex_macros(raw.strip())
+    return _render_svg_tspans_inner(s, in_math=False)
 
 
 # ============================================================================
@@ -2392,20 +3002,57 @@ def _fmt_pts(pts: Sequence[Vec2], closed: bool) -> str:
     return "".join(parts)
 
 
-def export_svg(rfig: RenderedFigure) -> str:
-    """Serialize a RenderedFigure into a standalone publication-grade SVG string."""
+def export_svg(rfig: RenderedFigure, *, use_tex: Optional[bool] = None) -> str:
+    """Serialize a RenderedFigure into a standalone publication-grade SVG string.
+
+    When TeX (`latex` + `dvisvgm`) is available (default), panel titles and math
+    annotations are compiled into authentic Computer Modern / AMS vector glyphs so
+    symbols such as `\\looparrowright` and all titles render identically across
+    browsers and platforms. Falls back cleanly to pure-Python SVG `<tspan>` text
+    when TeX is unavailable or `use_tex=False`.
+    """
+    should_use_tex = tex_svg_available() if use_tex is None else bool(use_tex)
+    tex_map: Dict[Tuple[str, str], Optional[CompiledTexGlyphs]] = {}
+    if should_use_tex:
+        tex_reqs: List[Tuple[str, str]] = []
+        for p in rfig.panels:
+            if p.title_latex and p.title_latex.strip():
+                tex_reqs.append(("title", p.title_latex.strip()))
+            if p.caption_latex and p.caption_latex.strip():
+                tex_reqs.append(("label", p.caption_latex.strip()))
+            for lb in p.labels:
+                if lb.latex and lb.latex.strip():
+                    tex_reqs.append(("label", lb.latex.strip()))
+        for ar in rfig.arrows:
+            if ar.label_latex and ar.label_latex.strip():
+                tex_reqs.append(("label", ar.label_latex.strip()))
+        tex_map = compile_latex_snippets(tex_reqs)
+
+    # Deduplicate all compiled TeX glyph outlines into shared <defs>
+    shared_glyphs: Dict[str, str] = {}
+    for compiled in tex_map.values():
+        if compiled is not None:
+            for gid, d_str in compiled.glyph_defs:
+                shared_glyphs[gid] = d_str
+
     lines: List[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
         f'width="{rfig.width:.1f}" height="{rfig.height:.1f}" '
         f'viewBox="0 0 {rfig.width:.1f} {rfig.height:.1f}">',
         "  <defs>",
         "    <style>",
-        '      .td-title { font-family: "Computer Modern", "Latin Modern Roman", "STIX Two Text", "Times New Roman", Georgia, serif; font-size: 13.5px; font-weight: 600; fill: #0F172A; }',
-        '      .td-label { font-family: "Computer Modern", "Latin Modern Math", "STIX Two Math", "Times New Roman", Georgia, serif; }',
+        '      .td-title { font-family: "Latin Modern Roman", "CMU Serif", "Computer Modern", "STIX Two Text", "Cambria Math", "Times New Roman", Georgia, serif; font-size: 13.5px; font-weight: 600; fill: #0F172A; }',
+        '      .td-label { font-family: "Latin Modern Math", "CMU Serif", "Computer Modern", "STIX Two Math", "Cambria Math", "Segoe UI Symbol", "Times New Roman", Georgia, serif; }',
         "    </style>",
-        "  </defs>",
-        f'  <rect x="0" y="0" width="{rfig.width:.1f}" height="{rfig.height:.1f}" fill="{html.escape(rfig.background)}"/>',
     ]
+    for gid, d_str in sorted(shared_glyphs.items()):
+        lines.append(f'    <path id="{gid}" d="{html.escape(d_str, quote=True)}"/>')
+    lines.extend(
+        [
+            "  </defs>",
+            f'  <rect x="0" y="0" width="{rfig.width:.1f}" height="{rfig.height:.1f}" fill="{html.escape(rfig.background)}"/>',
+        ]
+    )
 
     multi = len(rfig.panels) > 1
     for idx, p in enumerate(rfig.panels):
@@ -2414,8 +3061,8 @@ def export_svg(rfig: RenderedFigure) -> str:
             f'  <clipPath id="{clip_id}"><rect x="{p.x:.1f}" y="{p.y:.1f}" width="{p.width:.1f}" height="{p.height:.1f}" rx="4"/></clipPath>'
         )
         lines.append(f'  <g id="panel-{idx}">')
-        # Subtle card border on multi-panel figures
-        if multi:
+        # Subtle card border on multi-panel figures (omitted in frameless diagram mode)
+        if multi and rfig.show_frames:
             lines.append(
                 f'    <rect x="{p.x:.1f}" y="{p.y:.1f}" width="{p.width:.1f}" height="{p.height:.1f}" '
                 f'rx="5" fill="{html.escape(p.background)}" stroke="#CBD5E1" stroke-width="0.9"/>'
@@ -2470,24 +3117,129 @@ def export_svg(rfig: RenderedFigure) -> str:
 
         # 4. Crisp publication math labels with white halo
         for lb in p.labels:
-            content = _latex_to_svg_tspans(lb.latex)
-            lines.append(
-                f'      <text class="td-label" x="{lb.x:.2f}" y="{lb.y:.2f}" text-anchor="{lb.anchor}" '
-                f'dominant-baseline="central" font-size="{lb.font_size:.1f}" fill="{html.escape(lb.color)}" '
-                f'paint-order="stroke" stroke="{html.escape(lb.halo_color)}" '
-                f'stroke-width="{lb.halo_width * 2.0:.1f}" stroke-linejoin="round">{content}</text>'
-            )
+            g = tex_map.get(("label", lb.latex.strip()))
+            if g is not None:
+                scale = lb.font_size / 10.0
+                max_lw = max(40.0, p.width - 16.0)
+                if lb.anchor == "middle" and g.width * scale > max_lw:
+                    scale = max_lw / max(g.width, 1e-4)
+                if lb.anchor == "start":
+                    tx = lb.x - scale * g.min_x
+                elif lb.anchor == "end":
+                    tx = lb.x - scale * (g.min_x + g.width)
+                else:
+                    tx = lb.x - scale * (g.min_x + 0.5 * g.width)
+                ty = lb.y - scale * (g.min_y + 0.5 * g.height)
+                elems_str = "".join(g.elements)
+                lines.append(
+                    f'      <g class="td-label" aria-label="{html.escape(lb.latex, quote=True)}" '
+                    f'transform="translate({tx:.2f},{ty:.2f}) scale({scale:.4f})">'
+                )
+                if lb.halo_color and lb.halo_width > 0.0:
+                    halo_sw = (lb.halo_width * 2.0) / max(scale, 1e-4)
+                    lines.append(
+                        f'        <g fill="{html.escape(lb.halo_color)}" stroke="{html.escape(lb.halo_color)}" '
+                        f'stroke-width="{halo_sw:.2f}" stroke-linejoin="round" stroke-linecap="round">{elems_str}</g>'
+                    )
+                lines.append(f'        <g fill="{html.escape(lb.color)}">{elems_str}</g>')
+                lines.append("      </g>")
+            else:
+                content = _latex_to_svg_tspans(lb.latex)
+                lines.append(
+                    f'      <text class="td-label" x="{lb.x:.2f}" y="{lb.y:.2f}" text-anchor="{lb.anchor}" '
+                    f'dominant-baseline="central" font-size="{lb.font_size:.1f}" fill="{html.escape(lb.color)}" '
+                    f'paint-order="stroke" stroke="{html.escape(lb.halo_color)}" '
+                    f'stroke-width="{lb.halo_width * 2.0:.1f}" stroke-linejoin="round">{content}</text>'
+                )
 
-        # 5. Panel title
+        # 5. Panel title (authentic LaTeX Computer Modern Bold + Math aligned on TeX baseline)
         if p.title_latex:
-            t_content = _latex_to_svg_tspans(p.title_latex)
-            lines.append(
-                f'      <text class="td-title" x="{p.x + 0.5 * p.width:.2f}" y="{p.y + 18.5:.2f}" '
-                f'text-anchor="middle">{t_content}</text>'
-            )
+            g = tex_map.get(("title", p.title_latex.strip()))
+            if g is not None:
+                base_scale = 1.26
+                max_tw = max(40.0, p.width - 18.0)
+                scale = min(base_scale, max_tw / max(g.width, 1e-4))
+                tx = (p.x + 0.5 * p.width) - scale * (g.min_x + 0.5 * g.width)
+                ty = p.y + 19.5
+                elems_str = "".join(g.elements)
+                lines.append(
+                    f'      <g class="td-title" aria-label="{html.escape(p.title_latex, quote=True)}" '
+                    f'transform="translate({tx:.2f},{ty:.2f}) scale({scale:.4f})" fill="#0F172A">{elems_str}</g>'
+                )
+            else:
+                t_content = _latex_to_svg_tspans(p.title_latex)
+                lines.append(
+                    f'      <text class="td-title" x="{p.x + 0.5 * p.width:.2f}" y="{p.y + 18.5:.2f}" '
+                    f'text-anchor="middle">{t_content}</text>'
+                )
+
+        # 6. Optional bottom object caption (e.g. X, Y, Z, W or fundamental group formulas)
+        if p.caption_latex:
+            g = tex_map.get(("label", p.caption_latex.strip()))
+            cap_cx = p.x + 0.5 * p.width
+            cap_cy = p.y + p.height - 14.0
+            is_short_cap = len(p.caption_latex.strip()) <= 8
+            if g is not None:
+                base_sc = 1.45 if is_short_cap else 1.18
+                max_cw = max(40.0, p.width - 20.0)
+                scale = min(base_sc, max_cw / max(g.width, 1e-4))
+                tx = cap_cx - scale * (g.min_x + 0.5 * g.width)
+                ty = cap_cy - scale * (g.min_y + 0.5 * g.height)
+                elems_str = "".join(g.elements)
+                lines.append(
+                    f'      <g class="td-label" aria-label="{html.escape(p.caption_latex, quote=True)}" '
+                    f'transform="translate({tx:.2f},{ty:.2f}) scale({scale:.4f})" fill="#000000">{elems_str}</g>'
+                )
+            else:
+                c_content = _latex_to_svg_tspans(p.caption_latex)
+                fs_cap = "14.5" if is_short_cap else "11.8"
+                lines.append(
+                    f'      <text class="td-label" x="{cap_cx:.2f}" y="{cap_cy:.2f}" text-anchor="middle" '
+                    f'dominant-baseline="central" font-size="{fs_cap}" fill="#000000">{c_content}</text>'
+                )
 
         lines.append("    </g>")
         lines.append("  </g>")
+
+    # Inter-panel diagram arrows (Capability 5)
+    for ar in rfig.arrows:
+        dx, dy = ar.x1 - ar.x0, ar.y1 - ar.y0
+        L = math.hypot(dx, dy)
+        if L < 4.0:
+            continue
+        ux, uy = dx / L, dy / L
+        nx, ny = -uy, ux
+        bx = ar.x1 - ux * (ar.head_len * 0.78)
+        by = ar.y1 - uy * (ar.head_len * 0.78)
+        lx_tip = ar.x1 - ux * ar.head_len + nx * ar.head_half_w
+        ly_tip = ar.y1 - uy * ar.head_len + ny * ar.head_half_w
+        rx_tip = ar.x1 - ux * ar.head_len - nx * ar.head_half_w
+        ry_tip = ar.y1 - uy * ar.head_len - ny * ar.head_half_w
+        lines.append(
+            f'  <g class="td-arrow">'
+            f'<line x1="{ar.x0:.2f}" y1="{ar.y0:.2f}" x2="{bx:.2f}" y2="{by:.2f}" '
+            f'stroke="{html.escape(ar.stroke)}" stroke-width="{ar.stroke_width:.2f}" stroke-linecap="round"/>'
+            f'<polygon points="{ar.x1:.2f},{ar.y1:.2f} {lx_tip:.2f},{ly_tip:.2f} {bx:.2f},{by:.2f} {rx_tip:.2f},{ry_tip:.2f}" '
+            f'fill="{html.escape(ar.stroke)}"/>'
+            f'</g>'
+        )
+        if ar.label_latex:
+            g = tex_map.get(("label", ar.label_latex.strip()))
+            if g is not None:
+                scale = ar.label_font_size / 10.0
+                tx = ar.label_x - scale * (g.min_x + 0.5 * g.width)
+                ty = ar.label_y - scale * (g.min_y + 0.5 * g.height)
+                elems_str = "".join(g.elements)
+                lines.append(
+                    f'  <g class="td-label" aria-label="{html.escape(ar.label_latex, quote=True)}" '
+                    f'transform="translate({tx:.2f},{ty:.2f}) scale({scale:.4f})" fill="{html.escape(ar.label_color)}">{elems_str}</g>'
+                )
+            else:
+                a_content = _latex_to_svg_tspans(ar.label_latex)
+                lines.append(
+                    f'  <text class="td-label" x="{ar.label_x:.2f}" y="{ar.label_y:.2f}" text-anchor="middle" '
+                    f'dominant-baseline="central" font-size="{ar.label_font_size:.1f}" fill="{html.escape(ar.label_color)}">{a_content}</text>'
+                )
 
     lines.append("</svg>")
     return "\n".join(lines)
@@ -2516,7 +3268,8 @@ def export_tikz(rfig: RenderedFigure, asset_dir: Optional[Path] = None, asset_pr
         return (H - y) * scale_cm
 
     out: List[str] = [
-        "% Generated automatically by TopoDraw v1.0 (Stage 2 + Stage 3 Vector Backend)",
+        "% Generated automatically by TopoDraw v1.1 (Stage 2 + Stage 3 Vector Backend)",
+        r"% Requires: \usepackage{amsmath,amssymb,mathtools,tikz,graphicx}",
         r"\begin{tikzpicture}[x=1cm, y=1cm]",
     ]
     out.append(
@@ -2529,7 +3282,7 @@ def export_tikz(rfig: RenderedFigure, asset_dir: Optional[Path] = None, asset_pr
     for idx, p in enumerate(rfig.panels):
         x0, y0 = tx(p.x), ty(p.y + p.height)
         x1, y1 = tx(p.x + p.width), ty(p.y)
-        if multi:
+        if multi and rfig.show_frames:
             out.append(
                 f"  \\draw[rounded corners=3pt, fill={_hex_to_tikz_color(p.background)}, "
                 f"draw={{rgb,255:red,203;green,213;blue,225}}, line width=0.6pt] ({x0:.4f},{y0:.4f}) rectangle ({x1:.4f},{y1:.4f});"
@@ -2596,7 +3349,7 @@ def export_tikz(rfig: RenderedFigure, asset_dir: Optional[Path] = None, asset_pr
             col = _hex_to_tikz_color(lb.color)
             out.append(
                 f"    \\node[fill=white, fill opacity=0.82, text opacity=1, inner sep=1.2pt, rounded corners=1.5pt, "
-                f"text={col}, font=\\small] at ({lx:.4f},{ly:.4f}) {{{lb.latex}}};"
+                f"text={col}, font=\\normalsize] at ({lx:.4f},{ly:.4f}) {{{lb.latex}}};"
             )
 
         if p.title_latex:
@@ -2607,7 +3360,46 @@ def export_tikz(rfig: RenderedFigure, asset_dir: Optional[Path] = None, asset_pr
                 f"at ({tx_c:.4f},{ty_c:.4f}) {{{p.title_latex}}};"
             )
 
+        if p.caption_latex:
+            cx_c = tx(p.x + 0.5 * p.width)
+            cy_c = ty(p.y + p.height - 14.0)
+            cap_font = r"\Large" if len(p.caption_latex.strip()) <= 8 else r"\small"
+            out.append(
+                f"    \\node[font={cap_font}, text={{rgb,255:red,0;green,0;blue,0}}] "
+                f"at ({cx_c:.4f},{cy_c:.4f}) {{{p.caption_latex}}};"
+            )
+
         out.append("  \\end{scope}")
+
+    # Inter-panel diagram arrows (Capability 5)
+    for ar in rfig.arrows:
+        dx, dy = ar.x1 - ar.x0, ar.y1 - ar.y0
+        L = math.hypot(dx, dy)
+        if L < 4.0:
+            continue
+        ux, uy = dx / L, dy / L
+        nx, ny = -uy, ux
+        bx = ar.x1 - ux * (ar.head_len * 0.78)
+        by = ar.y1 - uy * (ar.head_len * 0.78)
+        lx_tip = ar.x1 - ux * ar.head_len + nx * ar.head_half_w
+        ly_tip = ar.y1 - uy * ar.head_len + ny * ar.head_half_w
+        rx_tip = ar.x1 - ux * ar.head_len - nx * ar.head_half_w
+        ry_tip = ar.y1 - uy * ar.head_len - ny * ar.head_half_w
+        col = _hex_to_tikz_color(ar.stroke)
+        out.append(
+            f"  \\draw[draw={col}, line width={ar.stroke_width * 0.75:.2f}pt, line cap=round] "
+            f"({tx(ar.x0):.4f},{ty(ar.y0):.4f}) -- ({tx(bx):.4f},{ty(by):.4f});"
+        )
+        out.append(
+            f"  \\fill[fill={col}] ({tx(ar.x1):.4f},{ty(ar.y1):.4f}) -- "
+            f"({tx(lx_tip):.4f},{ty(ly_tip):.4f}) -- ({tx(bx):.4f},{ty(by):.4f}) -- "
+            f"({tx(rx_tip):.4f},{ty(ry_tip):.4f}) -- cycle;"
+        )
+        if ar.label_latex:
+            lcol = _hex_to_tikz_color(ar.label_color)
+            out.append(
+                f"  \\node[font=\\Large, text={lcol}] at ({tx(ar.label_x):.4f},{ty(ar.label_y):.4f}) {{{ar.label_latex}}};"
+            )
 
     out.append(r"\end{tikzpicture}")
     return "\n".join(out)
@@ -2647,6 +3439,7 @@ def render_source_to_svg(
     figure_index: int = 0,
     panel_width: float = 440.0,
     panel_height: float = 360.0,
+    use_tex: Optional[bool] = None,
 ) -> str:
     rfig = render_source_to_figure(
         source,
@@ -2656,7 +3449,7 @@ def render_source_to_svg(
         panel_width=panel_width,
         panel_height=panel_height,
     )
-    return export_svg(rfig)
+    return export_svg(rfig, use_tex=use_tex)
 
 
 def render_source_to_tikz(

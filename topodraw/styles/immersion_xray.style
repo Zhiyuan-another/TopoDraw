@@ -1,0 +1,232 @@
+/* Built-in Preset: Translucent X-Ray Glass (Universal across all surfaces, immersions & knots) */
+@preset immersion_xray extends modern_shaded {
+  Camera {
+    projection: perspective;
+    elevation_bias: 28deg;
+    avoid_tangency_weight: 12.0;
+    min_crossing_angle: 40deg;
+  }
+
+  Surface.Shading {
+    model: smooth_phong;
+    base_color: #CBE0F7;
+    highlight_color: #F8FBFF;
+    shadow_color: #5A85BA;
+    specular_intensity: 0.38;
+    specular_exponent: 16;
+    ambient_occlusion: 0.42;
+    rim_darkening: 0.30;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 0.50;
+  }
+
+  Surface.Shading[tag=immersion] {
+    model: smooth_phong;
+    base_color: #9CCCF3;
+    highlight_color: #F4FAFF;
+    shadow_color: #2B62A6;
+    specular_intensity: 0.46;
+    specular_exponent: 20;
+    ambient_occlusion: 0.62;
+    rim_darkening: 0.32;
+    light_dir: vec3(-0.34, 0.56, 0.75);
+    opacity: 0.48;
+  }
+
+  Surface.Shading[role=context] {
+    model: smooth_phong;
+    base_color: #DDE8F6;
+    highlight_color: #F8FBFF;
+    shadow_color: #6B8EB8;
+    specular_intensity: 0.36;
+    specular_exponent: 16;
+    opacity: 0.42;
+    ambient_occlusion: 0.38;
+    rim_darkening: 0.30;
+  }
+
+  Surface.Shading[role=context][tag=immersion] {
+    model: smooth_phong;
+    base_color: #D4E6F9;
+    highlight_color: #FAFDFF;
+    shadow_color: #5C83B5;
+    specular_intensity: 0.36;
+    specular_exponent: 16;
+    opacity: 0.38;
+    ambient_occlusion: 0.44;
+    rim_darkening: 0.28;
+  }
+
+  Surface.Shading[role=shell] {
+    model: smooth_phong;
+    base_color: #CBE0F7;
+    highlight_color: #FAFDFF;
+    shadow_color: #5A85BA;
+    specular_intensity: 0.40;
+    specular_exponent: 18;
+    opacity: 0.24;
+    occlusion: transparent;
+    ambient_occlusion: 0.34;
+    rim_darkening: 0.26;
+  }
+
+  Surface.Shading[tag=outer_shell] {
+    model: smooth_phong;
+    base_color: #DCEAF8;
+    highlight_color: #FFFFFF;
+    shadow_color: #6B94C4;
+    specular_intensity: 0.36;
+    specular_exponent: 20;
+    opacity: 0.14;
+    occlusion: transparent;
+    ambient_occlusion: 0.18;
+    rim_darkening: 0.22;
+  }
+
+  Surface.Shading[tag=knot_tube] {
+    opacity: 0.76;
+  }
+
+  Surface.Shading[tag=comp_2] {
+    opacity: 0.76;
+  }
+
+  Surface.Shading[tag=comp_3] {
+    opacity: 0.76;
+  }
+
+  Silhouette:visible {
+    stroke: #2A4B78;
+    stroke_width: 1.45pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[tag=immersion]:visible {
+    stroke: #2A4B78;
+    stroke_width: 1.40pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[role=context]:visible {
+    stroke: #334E6F;
+    stroke_width: 1.25pt;
+  }
+
+  Silhouette[role=auxiliary]:visible {
+    stroke: #3B5B82;
+    stroke_width: 1.30pt;
+  }
+
+  Silhouette:hidden {
+    visibility: visible;
+    stroke: #94A8C0;
+    stroke_width: 0.72pt;
+    dash_array: 3pt, 2.5pt;
+  }
+
+  Silhouette[role=context]:hidden {
+    visibility: visible;
+    stroke: #94A8C0;
+    stroke_width: 0.72pt;
+    dash_array: 3pt, 2.5pt;
+  }
+
+  Surface.Guide:visible {
+    stroke: #2A548A;
+    stroke_width: 0.52pt;
+    opacity: 0.44;
+  }
+
+  Surface.Guide:hidden {
+    visibility: visible;
+    stroke: #8DA8C8;
+    stroke_width: 0.40pt;
+    opacity: 0.22;
+    dash_array: 2.5pt, 2.5pt;
+  }
+
+  Boundary:hidden {
+    visibility: visible;
+    stroke: #6E8FB8;
+    stroke_width: 0.95pt;
+    dash_array: 3pt, 2.5pt;
+  }
+
+  Submanifold.Curve:hidden,
+  Submanifold.Edge:hidden {
+    visibility: visible;
+    stroke: #6E93C4;
+    stroke_width: 0.85pt;
+    dash_array: 3pt, 2.5pt;
+  }
+
+  SelfIntersection[tag=self_int]:visible,
+  SelfIntersection:visible {
+    stroke: #C62828;
+    stroke_width: 2.1pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  SelfIntersection[tag=self_int]:hidden,
+  SelfIntersection:hidden {
+    stroke: #E06666;
+    stroke_width: 1.35pt;
+    dash_array: 3.5pt, 2.2pt;
+  }
+
+  SpatialGraph.Edge[tag=complement_spine]:visible {
+    stroke: #1565C0;
+    stroke_width: 2.05pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=complement_spine]:hidden {
+    stroke: #5B8FD9;
+    stroke_width: 1.35pt;
+    dash_array: 3.8pt, 2.4pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=comp_1]:visible {
+    stroke: #1B56A8;
+    stroke_width: 2.15pt;
+  }
+
+  SpatialGraph.Edge[tag=comp_1]:hidden {
+    stroke: #4E86D4;
+    stroke_width: 1.45pt;
+    dash_array: 3.8pt, 2.3pt;
+  }
+
+  SpatialGraph.Edge[tag=comp_2]:visible {
+    stroke: #CC4425;
+    stroke_width: 2.15pt;
+  }
+
+  SpatialGraph.Edge[tag=comp_2]:hidden {
+    stroke: #D95B3C;
+    stroke_width: 1.65pt;
+    dash_array: 4.5pt, 2.0pt;
+  }
+
+  SpatialGraph.Edge[tag=wedge_loop]:hidden {
+    visibility: visible;
+    stroke: #4E74A3;
+    stroke_width: 1.35pt;
+    dash_array: 3.4pt, 2.4pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Vertex {
+    shape: circle;
+    radius: 2.8pt;
+    fill: #B71C1C;
+    halo_color: #FFFFFF;
+    halo_width: 1.4pt;
+    z_layer: foreground;
+  }
+}

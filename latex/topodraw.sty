@@ -1,11 +1,11 @@
 % =============================================================================
-% topodraw.sty — Dual-Mode LaTeX Package for TopoDraw v1.0
+% topodraw.sty — Dual-Mode LaTeX Package for TopoDraw v1.1
 %   \usepackage[mode=source]{topodraw}  -> Typesets pure math definitions
 %   \usepackage[mode=render]{topodraw}  -> Embeds compiled vector topology figures
 %                                          from .topodraw-cache/ (or --shell-escape)
 % =============================================================================
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{topodraw}[2026/12/15 v1.0 LaTeX-Native Geometric Topology Drawing]
+\ProvidesPackage{topodraw}[2026/12/22 v1.1 LaTeX-Native Geometric Topology Drawing]
 
 \RequirePackage{amsmath}
 \RequirePackage{amssymb}
@@ -60,16 +60,22 @@
 \topodraw@declareop{\Polygon}{Polygon}
 \topodraw@declareop{\PantsGraph}{PantsGraph}
 
-% Topological surgery & manifold operations
+% Topological surgery, CW attachment, quotients & covering spaces
 \topodraw@declareop{\Glue}{Glue}
 \topodraw@declareop{\Cut}{Cut}
 \topodraw@declareop{\CapDisk}{CapDisk}
 \topodraw@declareop{\Puncture}{Puncture}
 \topodraw@declareop{\Surgery}{Surgery}
+\topodraw@declareop{\Attach}{Attach}
+\topodraw@declareop{\Quotient}{Quotient}
+\topodraw@declareop{\Cover}{Cover}
+\topodraw@declareop{\Lift}{Lift}
 
 % Canonical curves & intrinsic geodesic relaxation
 \topodraw@declareop{\Meridian}{Meridian}
+\topodraw@declareop{\MeridianDisk}{MeridianDisk}
 \topodraw@declareop{\Longitude}{Longitude}
+\topodraw@declareop{\Equator}{Equator}
 \topodraw@declareop{\Waist}{Waist}
 \topodraw@declareop{\Cuff}{Cuff}
 \topodraw@declareop{\Bridge}{Bridge}
@@ -111,9 +117,11 @@
 \topodraw@declareop{\Annotate}{Annotate}
 \topodraw@declareop{\Focus}{Focus}
 \topodraw@declareop{\Export}{Export}
+\topodraw@declareop{\Arrow}{Arrow}
 
 % Type annotation names
 \newcommand{\Manifold}{\mathsf{Manifold}}
+\newcommand{\CWComplex}{\mathsf{CWComplex}}
 \newcommand{\CurveManifold}{\mathsf{CurveManifold}}
 \newcommand{\Surface}{\mathsf{Surface}}
 \newcommand{\SimpleClosedCurve}{\mathsf{SimpleClosedCurve}}
@@ -124,10 +132,12 @@
 
 % --- Key-Value Parsing for Environments (title may contain math) -------------
 \def\topodraw@paneltitle{}
+\def\topodraw@panelcaption{}
 \pgfkeys{
   /topodraw/.is family, /topodraw,
-  default/.style={title=},
+  default/.style={title=, caption=},
   title/.code={\def\topodraw@paneltitle{#1}},
+  caption/.code={\def\topodraw@panelcaption{#1}},
   .unknown/.code={}
 }
 

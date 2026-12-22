@@ -79,7 +79,20 @@ class IRSurface:
     invariants: SurfaceInvariants
     repr_format: str  # "PantsDecompositionGraph" | "SignHalfEdgeMesh" | "LatticeQuotient"
     repr_data: Any
+    components: int = 1
     kind: str = "Surface"
+
+
+@dataclass
+class IRManifold3D:
+    id: str
+    topology: str  # "ball3" | "solid_torus" | "product3"
+    orientable: bool = True
+    closed: bool = False
+    boundary_count: int = 1
+    genus: int = 0
+    euler_char: int = 1
+    kind: str = "Manifold3D"
 
 
 @dataclass
@@ -99,7 +112,33 @@ class IRCurveOnSurface:
     dehn_thurston: List[DehnThurstonCoord] = field(default_factory=list)
     relax_flow: str = "none"
     slope: Optional[Tuple[int, int]] = None
+    curve_kind: str = "canonical"  # "canonical" | "equator" | "meridian" | "longitude" | "waist" | "cuff" | "core" | "slope"
+    placement: Optional[str] = None  # e.g. "left" | "right" | "top" | "bottom" | "horizontal" | "vertical"
+    multiplicity: int = 1
     kind: str = "CurveOnSurface"
+
+
+@dataclass
+class IRSubmanifoldDisk:
+    id: str
+    host_surface: str
+    handle_index: int = 1
+    placement: Optional[str] = None
+    multiplicity: int = 1
+    kind: str = "SubmanifoldDisk"
+
+
+@dataclass
+class IRCWComplex:
+    id: str
+    cw_kind: str  # "wedge" | "cell_attachment" | "quotient"
+    euler_char: int
+    components: List[Dict[str, Any]] = field(default_factory=list)
+    base_entity: Optional[str] = None
+    attached_entities: List[str] = field(default_factory=list)
+    collapsed_entity: Optional[str] = None
+    params: Dict[str, Any] = field(default_factory=dict)
+    kind: str = "CWComplex"
 
 
 @dataclass
@@ -137,6 +176,8 @@ class IRRealization:
     template_id: str
     template_params: Dict[str, Any] = field(default_factory=dict)
     self_intersections: List[SelfIntersectionLocus] = field(default_factory=list)
+    container: Optional[str] = None
+    spatial_relation: str = "standard"  # "standard" | "nested" | "boundary_of" | "tangent_ring" | "tangent_chain"
     kind: str = "Realization"
 
 
@@ -146,6 +187,7 @@ class IRComplement3D:
     ambient: str
     obstacle: str
     components: List[Dict[str, Any]]
+    container: Optional[str] = None
     kind: str = "Complement3D"
 
 
@@ -234,11 +276,20 @@ class IRPanelItem:
     role: str = "primary"
     tags: List[str] = field(default_factory=list)
     label_latex: Optional[str] = None
+    component_labels: Dict[int, str] = field(default_factory=dict)
+
+
+@dataclass
+class IRPanelArrow:
+    src_panel: int  # 0-based panel index
+    dst_panel: int  # 0-based panel index
+    label_latex: Optional[str] = None
 
 
 @dataclass
 class IRPanel:
     title_latex: Optional[str] = None
+    caption_latex: Optional[str] = None
     style_preset: Optional[str] = None
     focus_entities: List[str] = field(default_factory=list)
     items: List[IRPanelItem] = field(default_factory=list)
@@ -250,6 +301,8 @@ class IRFigure:
     style_preset: str
     style_override_path: Optional[str] = None
     panels: List[IRPanel] = field(default_factory=list)
+    arrows: List[IRPanelArrow] = field(default_factory=list)
+    show_frames: bool = True
 
 
 @dataclass

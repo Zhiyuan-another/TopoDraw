@@ -1,4 +1,4 @@
-/* Built-in Preset: Modern Volumetric Vector Shading (Torus Reference Style) */
+/* Built-in Global Default Preset: Modern Volumetric Shaded (Unified across all topology families) */
 @preset modern_shaded {
   Canvas {
     background: #FFFFFF;
@@ -12,29 +12,232 @@
     handle_symmetry_weight: 6.0;
   }
 
+  /* Unified Satin-Matte Volumetric Sky-Blue Shading (Primary Surfaces & Triangulated Manifolds) */
   Surface.Shading {
     model: smooth_phong;
     base_color: #B7D2F0;
     highlight_color: #F4F9FF;
     shadow_color: #3E6FAE;
-    specular_intensity: 0.42;
+    specular_intensity: 0.44;
     specular_exponent: 18;
-    ambient_occlusion: 0.48;
+    ambient_occlusion: 0.50;
     rim_darkening: 0.28;
     light_dir: vec3(-0.35, 0.55, 0.76);
     opacity: 1.0;
   }
 
+  /* Harmonized Opaque Volumetric Shading for Non-Orientable R^3 Immersions */
+  Surface.Shading[tag=immersion] {
+    model: smooth_phong;
+    base_color: #B0CEF0;
+    highlight_color: #F4F9FF;
+    shadow_color: #3869AA;
+    specular_intensity: 0.45;
+    specular_exponent: 19;
+    ambient_occlusion: 0.52;
+    rim_darkening: 0.28;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 1.0;
+  }
+
+  /* Opaque Soft-Tinted Context Host Surfaces (Same Volumetric Material Family; Curves/Spines Pop Clearly) */
+  Surface.Shading[role=context] {
+    model: smooth_phong;
+    base_color: #C3DAF4;
+    highlight_color: #F7FBFF;
+    shadow_color: #4D7CB8;
+    specular_intensity: 0.42;
+    specular_exponent: 18;
+    ambient_occlusion: 0.46;
+    rim_darkening: 0.26;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 1.0;
+  }
+
+  Surface.Shading[role=context][tag=immersion] {
+    model: smooth_phong;
+    base_color: #BCD6F2;
+    highlight_color: #F6FAFF;
+    shadow_color: #4474B2;
+    specular_intensity: 0.43;
+    specular_exponent: 18;
+    ambient_occlusion: 0.48;
+    rim_darkening: 0.26;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 1.0;
+  }
+
+  /* Translucent Glass Container Shells (Nested 3D Ball / Solid Torus Assemblies) */
+  Surface.Shading[role=shell] {
+    model: smooth_phong;
+    base_color: #CBE0F7;
+    highlight_color: #FAFDFF;
+    shadow_color: #5A85BA;
+    specular_intensity: 0.42;
+    specular_exponent: 20;
+    ambient_occlusion: 0.36;
+    rim_darkening: 0.28;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 0.26;
+    occlusion: transparent;
+  }
+
+  Surface.Shading[tag=outer_shell] {
+    model: smooth_phong;
+    base_color: #DCEAF8;
+    highlight_color: #FFFFFF;
+    shadow_color: #6B94C4;
+    specular_intensity: 0.38;
+    specular_exponent: 22;
+    ambient_occlusion: 0.20;
+    rim_darkening: 0.24;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 0.14;
+    occlusion: transparent;
+  }
+
+  Surface.Shading[tag=meridian_disk] {
+    model: smooth_phong;
+    base_color: #C7D7EA;
+    highlight_color: #EFF5FC;
+    shadow_color: #6E89AC;
+    specular_intensity: 0.24;
+    specular_exponent: 14;
+    ambient_occlusion: 0.25;
+    rim_darkening: 0.15;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 0.65;
+    occlusion: transparent;
+  }
+
+  /* Volumetric 1D Knots & Multi-Component Links (Harmonized Satin Tubes with Shared Lighting) */
+  Surface.Shading[tag=knot_tube] {
+    model: smooth_phong;
+    base_color: #A4CBF2;
+    highlight_color: #F6FAFF;
+    shadow_color: #3669AD;
+    specular_intensity: 0.46;
+    specular_exponent: 20;
+    ambient_occlusion: 0.52;
+    rim_darkening: 0.26;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 1.0;
+  }
+
+  Surface.Shading[tag=comp_2] {
+    model: smooth_phong;
+    base_color: #F0A196;
+    highlight_color: #FFF7F6;
+    shadow_color: #B53E32;
+    specular_intensity: 0.46;
+    specular_exponent: 20;
+    ambient_occlusion: 0.52;
+    rim_darkening: 0.26;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 1.0;
+  }
+
+  Surface.Shading[tag=comp_3] {
+    model: smooth_phong;
+    base_color: #8ED8B2;
+    highlight_color: #F3FFF9;
+    shadow_color: #2A8258;
+    specular_intensity: 0.46;
+    specular_exponent: 20;
+    ambient_occlusion: 0.52;
+    rim_darkening: 0.26;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 1.0;
+  }
+
+  /* Silhouettes — Consistent Deep-Navy Ink & Balanced Stroke Hierarchy */
   Silhouette:visible {
     stroke: #1B4074;
-    stroke_width: 2.2pt;
+    stroke_width: 1.95pt;
     line_join: round;
     line_cap: round;
   }
 
+  Silhouette[tag=immersion]:visible {
+    stroke: #1B4074;
+    stroke_width: 1.75pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[role=context]:visible {
+    stroke: #22497D;
+    stroke_width: 1.70pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[role=auxiliary]:visible {
+    stroke: #22497D;
+    stroke_width: 1.70pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[role=shell]:visible {
+    stroke: #244C7E;
+    stroke_width: 1.65pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[tag=outer_shell]:visible {
+    stroke: #1B4074;
+    stroke_width: 1.95pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[role=shell]:under {
+    gap_width: 4.5pt;
+    gap_color: #FFFFFF;
+  }
+
+  Silhouette[tag=knot_tube]:visible {
+    stroke: #1B4074;
+    stroke_width: 1.45pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[tag=comp_2]:visible {
+    stroke: #751F19;
+    stroke_width: 1.45pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette[tag=comp_3]:visible {
+    stroke: #165035;
+    stroke_width: 1.45pt;
+    line_join: round;
+    line_cap: round;
+  }
+
+  Silhouette:hidden {
+    visibility: hidden;
+  }
+
+  /* Subtle, Unified Curvature Guide Ribs on Immersions (Never a Harsh Wireframe Cage) */
+  Surface.Guide:visible {
+    stroke: #34629B;
+    stroke_width: 0.42pt;
+    opacity: 0.24;
+  }
+
+  Surface.Guide:hidden {
+    visibility: hidden;
+  }
+
+  /* Open Boundaries & Submanifold Curves / Triangulations */
   Boundary:visible {
     stroke: #1B4074;
-    stroke_width: 2.0pt;
+    stroke_width: 1.85pt;
   }
 
   Boundary:hidden,
@@ -46,15 +249,89 @@
 
   Submanifold.Edge:visible,
   Submanifold.Curve:visible {
-    stroke: #1D4B7A;
-    stroke_width: 0.95pt;
+    stroke: #1A4678;
+    stroke_width: 1.10pt;
     line_cap: round;
     clip_to_silhouette: true;
   }
 
   Submanifold.Curve[role=emphasis]:visible {
-    stroke: #0F2B4D;
-    stroke_width: 1.75pt;
+    stroke: #0E2849;
+    stroke_width: 1.90pt;
+  }
+
+  Submanifold.Curve[role=auxiliary]:visible {
+    stroke: #4E74A3;
+    stroke_width: 1.05pt;
+    dash_array: 4pt, 2.2pt;
+  }
+
+  Submanifold.Curve[tag=equator]:visible {
+    stroke: #244C7E;
+    stroke_width: 1.45pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=equator]:hidden {
+    visibility: visible;
+    stroke: #6E93C4;
+    stroke_width: 1.25pt;
+    dash_array: 5.0pt, 4.0pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=meridian]:visible {
+    stroke: #244C7E;
+    stroke_width: 1.40pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=meridian]:hidden {
+    visibility: visible;
+    stroke: #6E93C4;
+    stroke_width: 1.20pt;
+    dash_array: 3.2pt, 3.0pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=meridian_disk]:visible,
+  Submanifold.Curve[tag=meridian_disk]:hidden {
+    visibility: visible;
+    stroke: #244C7E;
+    stroke_width: 1.20pt;
+    dash_array: none;
+  }
+
+  Submanifold.Curve[tag=cover_lift]:visible,
+  Submanifold.Curve[tag=outer_label]:visible {
+    stroke: #0F2B52;
+    stroke_width: 1.45pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=cover_lift]:hidden,
+  Submanifold.Curve[tag=outer_label]:hidden {
+    visibility: visible;
+    stroke: #567EB2;
+    stroke_width: 1.15pt;
+    dash_array: 3.0pt, 2.6pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=torus_knot]:visible {
+    stroke: #113466;
+    stroke_width: 2.30pt;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=torus_knot]:hidden {
+    visibility: visible;
+    stroke: #3C6AA6;
+    stroke_width: 1.15pt;
+    dash_array: 3.5pt, 2.5pt;
   }
 
   Submanifold.Vertex:visible {
@@ -67,22 +344,149 @@
     silhouette_clamp: keep_visible;
   }
 
-  SpatialGraph.Edge:visible {
-    stroke: #1B4074;
-    stroke_width: 1.75pt;
+  /* Self-Intersection Loci (Immersed Surfaces) */
+  SelfIntersection:visible {
+    stroke: #C62828;
+    stroke_width: 2.10pt;
+    dash_array: none;
     line_cap: round;
   }
 
+  SelfIntersection:hidden {
+    stroke: #DC5A5A;
+    stroke_width: 1.35pt;
+    dash_array: 3.6pt, 2.3pt;
+    line_cap: round;
+  }
+
+  /* Complement Spines & Spatial Graphs (Unified Component Palette Matching 3D Tubes) */
+  SpatialGraph.Edge:visible {
+    stroke: #1B56A8;
+    stroke_width: 2.10pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge:hidden {
+    stroke: #3A72C2;
+    stroke_width: 1.45pt;
+    dash_array: 3.8pt, 2.3pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=comp_1]:visible {
+    stroke: #1B56A8;
+    stroke_width: 2.15pt;
+  }
+
+  SpatialGraph.Edge[tag=comp_1]:hidden {
+    stroke: #356EC0;
+    stroke_width: 1.50pt;
+    dash_array: 3.8pt, 2.3pt;
+  }
+
+  SpatialGraph.Edge[tag=comp_2]:visible {
+    stroke: #CC4425;
+    stroke_width: 2.15pt;
+  }
+
+  SpatialGraph.Edge[tag=comp_2]:hidden {
+    stroke: #C94A2A;
+    stroke_width: 1.65pt;
+    dash_array: 4.4pt, 2.1pt;
+  }
+
+  SpatialGraph.Edge[tag=comp_3]:visible {
+    stroke: #1F7A52;
+    stroke_width: 2.15pt;
+  }
+
+  SpatialGraph.Edge[tag=comp_3]:hidden {
+    stroke: #3A936B;
+    stroke_width: 1.50pt;
+    dash_array: 3.8pt, 2.3pt;
+  }
+
+  SpatialGraph.Edge[role=emphasis]:visible {
+    stroke: #1B56A8;
+    stroke_width: 3.3pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[role=emphasis][tag=comp_1]:visible {
+    stroke: #1B56A8;
+    stroke_width: 3.4pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[role=emphasis][tag=comp_2]:visible {
+    stroke: #CC4425;
+    stroke_width: 3.4pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=attached_arc]:visible,
+  SpatialGraph.Edge[tag=wedge_loop]:visible {
+    stroke: #1B4074;
+    stroke_width: 2.1pt;
+    line_cap: round;
+  }
+
+  SpatialGraph.Edge[tag=wedge_loop]:hidden {
+    visibility: hidden;
+  }
+
+  Submanifold.Vertex[tag=cw_junction]:visible {
+    shape: circle;
+    radius: 1.9pt;
+    fill: #132842;
+    halo_color: #FFFFFF;
+    halo_width: 0.6pt;
+    z_layer: foreground;
+  }
+
+  Submanifold.Vertex[tag=wedge_point]:visible {
+    shape: circle;
+    radius: 2.8pt;
+    fill: #0F294A;
+    halo_color: #FFFFFF;
+    halo_width: 1.2pt;
+    z_layer: foreground;
+  }
+
+  SpatialGraph.Vertex {
+    shape: circle;
+    radius: 2.8pt;
+    fill: #B71C1C;
+    halo_color: #FFFFFF;
+    halo_width: 1.4pt;
+    z_layer: foreground;
+  }
+
+  Submanifold.Curve[tag=equator]:under,
+  Submanifold.Curve[tag=meridian]:under,
   SpatialGraph.Edge:under,
   PlanarDiagram.Strand:under {
-    gap_width: 5.0pt;
+    gap_width: 5.2pt;
     gap_color: #FFFFFF;
   }
 
+  /* 2D Planar Link/Knot Diagrams & Artin Braids (Same Component Palette) */
   PlanarDiagram.Strand {
     stroke: #132842;
-    stroke_width: 1.85pt;
+    stroke_width: 2.0pt;
     routing: smooth_bezier;
+  }
+
+  PlanarDiagram.Strand[tag=comp_1] {
+    stroke: #1B56A8;
+  }
+
+  PlanarDiagram.Strand[tag=comp_2] {
+    stroke: #CC4425;
+  }
+
+  PlanarDiagram.Strand[tag=comp_3] {
+    stroke: #1F7A52;
   }
 
   Label {

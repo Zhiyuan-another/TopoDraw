@@ -26,6 +26,12 @@ if str(ROOT) not in sys.path:
 
 from topodraw import TopoDrawError, compile_source, parse_style
 from topodraw.renderer import export_svg, render_ir_figure
+from topodraw.style_engine import (
+    BUILTIN_STYLE_PRESETS,
+    DEFAULT_STYLE_PRESET,
+    STYLE_PRESET_META,
+    _BUILTIN_STYLES_DIR,
+)
 
 EXAMPLES_DIR = ROOT / "examples"
 PREVIEW_DIR = ROOT / "preview"
@@ -57,35 +63,35 @@ EXAMPLES: List[ExampleSpec] = [
             "OrientableSurface χ = -3 (g=2, b=1)",
             "PantsDecompositionGraph (3 pants, 4 seams, 1 open boundary)",
             "Dehn-Thurston update: (m=1, t=0) → (m=1, t=1) + Geodesic relax",
-            "1x2 multi-panel topofigure (hatcher_bw)",
+            "1x2 multi-panel topofigure (style-agnostic)",
         ],
     ),
     ExampleSpec(
         id="case2",
         badge="Case 2",
         title="Klein Bottle Immersion & Complement Spine",
-        subtitle="基本多边形粘合 (SignHalfEdgeMesh) + R³ 沉浸自交圆 + 补空间形变收缩与 PD-Code 化简",
+        subtitle="基本多边形粘合 (SignHalfEdgeMesh) + R³ 8字形沉浸自交圆 + 双分量补空间骨架与 Solomon 环链化简",
         tex_file="case2_klein_complement.tex",
         style_file=None,
         highlights=[
             "NonOrientableSurface via Polygon<a, b, a, b⁻¹> (2 orientation flips, χ = 0)",
-            "Figure-8 immersion with DoubleCurve self-intersection locus",
-            "R³ complement (2 components) → SpatialGraph spine",
-            "Reidemeister I kink removal: crossing number 5 → 4",
+            "Figure-8 immersion with DoubleCurve self-intersection locus Γ",
+            "R³ complement spine G = C_in ⊔ C_ext (|lk| = 2) with 3D crossing gaps",
+            "Reidemeister I simplification: 5 crossings → Solomon's link 4_1^2 (c = 4)",
         ],
     ),
     ExampleSpec(
         id="case3",
         badge="Case 3",
         title="Shaded Torus Geodesic Triangulation",
-        subtitle="平直环面 3×6 六正则商格三角剖分 (V=18, E=54, F=36) + SL(2,Z) 剪切与自定义样式表",
+        subtitle="平直环面 3×6 六正则商格三角剖分 (V=18, E=54, F=36) + SL(2,Z) 剪切与本征测地松弛",
         tex_file="case3_torus_triangulation.tex",
-        style_file="styles/torus_geodesic.style",
+        style_file=None,
         highlights=[
             "Standard R³ torus embedding (χ = 0)",
             "LatticeQuotient 3×6, shear=1 → period matrix [[1, 1], [0, 1]]",
             "108 half-edges, every vertex degree = 6, intrinsic_uv coords",
-            "Custom @preset torus_geodesic extends modern_shaded",
+            "Zero visual params in source — freely switches across all global presets",
         ],
     ),
     ExampleSpec(
@@ -108,26 +114,26 @@ EXAMPLES: List[ExampleSpec] = [
         title="Non-Orientable Immersions & Fundamental Polygons",
         subtitle="RP² Boy 曲面（双重点曲线 + 三重点）vs 经典克莱因瓶（RP²#RP²）vs Dyck 曲面六边形与亏格 2 八边形",
         tex_file="case5_nonorientable_immersions.tex",
-        style_file="styles/immersion_xray.style",
+        style_file=None,
         highlights=[
             "RP² Boy's surface immersion: DoubleCurve + TriplePoint self-intersection loci",
             "Algebraic connected sum RP² # RP² → classic bottle immersion & complement spine",
             "Dyck's surface N_{3,0} 6-gon (6 orientation flips, χ = -1) vs Σ₂ 8-gon (0 flips, χ = -2)",
-            "Custom @preset immersion_xray extends hatcher_bw",
+            "Color-coded dual complement spine C_in ⊔ C_ext across all built-in styles",
         ],
     ),
     ExampleSpec(
         id="case6",
         badge="Case 6",
         title="Multi-Panel SL(2,Z) Sheared Torus Lattices",
-        subtitle="双面板对比正/负 Dehn 剪切商格 (4×8 s=2 vs 3×5 s=-1)、全 0/1/2 骨架抽取与面板级风格切换",
+        subtitle="双面板对比正/负 Dehn 剪切商格 (4×8 s=2 vs 3×5 s=-1) 与全 0/1/2 骨架抽取",
         tex_file="case6_torus_sheared_lattices.tex",
-        style_file="styles/torus_geodesic.style",
+        style_file=None,
         highlights=[
-            "Panel 1 (modern_shaded): 4×8 shear=2 (V=32, E=96, F=64, 192 half-edges)",
-            "Panel 2 (hatcher_bw): 3×5 shear=-1, diag=neg (V=15, E=45, F=30, 90 half-edges)",
+            "Panel 1: 4×8 shear=2 (V=32, E=96, F=64, 192 half-edges)",
+            "Panel 2: 3×5 shear=-1, diag=neg (V=15, E=45, F=30, 90 half-edges)",
             "Full 0/1/2-skeleton extraction via Vertices, Edges, and Faces",
-            "Per-panel style override (modern_shaded vs hatcher_bw) on shared manifold M",
+            "Shared host manifold M — switchable across modern_shaded / immersion_xray / hatcher_bw",
         ],
     ),
     ExampleSpec(
@@ -136,11 +142,11 @@ EXAMPLES: List[ExampleSpec] = [
         title="Prime Knots (3₁, 4₁, 5₂) & Planar Diagrams",
         subtitle="一维素纽结 S¹ ↪ R³ 嵌入（三叶结、八字结、三扭结）+ 3D 体积管渲染 vs 黑白白缝 HLR + Reidemeister-I 化简",
         tex_file="case7_prime_knots.tex",
-        style_file="styles/knot_tube.style",
+        style_file=None,
         highlights=[
             "1D Prime Knots: 3₁ (|det|=3), 4₁ (hyperbolic, |det|=5), 5₂ (|det|=7)",
             "Reidemeister I kink removal: crossing number 4 → 3 in TIR PD-Code",
-            "Style decoupling: 3D glossy volumetric tubes (knot_tube) ↔ B/W HLR white-gaps (hatcher_bw)",
+            "Style decoupling: 3D glossy volumetric tubes ↔ translucent X-ray ↔ B/W HLR white-gaps",
             "2x2 multi-panel figure with dual minimal planar knot diagrams (3₁ vs. 4₁)",
         ],
     ),
@@ -150,7 +156,7 @@ EXAMPLES: List[ExampleSpec] = [
         title="Torus Knots T(p,q) ⊂ T² & Cinquefoil 5₁",
         subtitle="曲面与一维纽结的桥梁：环面上的互素 (p,q) 简单闭曲线 T(2,3) 与 T(3,4)=8₁₉ + 独立五叶结 T(2,5) 平面图",
         tex_file="case8_torus_knots.tex",
-        style_file="styles/knot_tube.style",
+        style_file=None,
         highlights=[
             "Exact (p,q) torus curves via \\Curve(M, 2, 3) & \\Curve(M, 3, 4) with gcd(p,q)=1 check",
             "Frosted-glass translucent T² host showing front solid & back dashed strands",
@@ -164,7 +170,7 @@ EXAMPLES: List[ExampleSpec] = [
         title="Classic Multi-Component Links (Hopf, Whitehead, Borromean)",
         subtitle="多分支一维闭流形 S¹ ⊔ S¹ 与 S¹ ⊔ S¹ ⊔ S¹ 嵌入 R³：霍普夫环链、怀特海德环链与布鲁尼安博罗梅安环",
         tex_file="case9_classic_links.tex",
-        style_file="styles/knot_tube.style",
+        style_file=None,
         highlights=[
             "Static component-count verification for S¹ ⊔ S¹ (2 comps) & S¹ ⊔ S¹ ⊔ S¹ (3 comps)",
             "Hopf 2₁² (lk=1, |det|=2), Whitehead 5₁² (lk=0, non-split, |det|=8)",
@@ -178,12 +184,54 @@ EXAMPLES: List[ExampleSpec] = [
         title="Artin Braids B₃, Braid Closure & Square vs. Granny Knot",
         subtitle="Artin 辫群 B₃ 生成元词 σ₁σ₂⁻¹σ₁σ₂⁻¹、Alexander 闭辫 4₁、镜像对称与一维连通和（方结 vs 奶奶结）",
         tex_file="case10_braids_and_composite_knots.tex",
-        style_file="styles/knot_tube.style",
+        style_file=None,
         highlights=[
             "Artin braid β = σ₁σ₂⁻¹σ₁σ₂⁻¹ ∈ B₃: static generator range & 3-cycle permutation analysis",
             "Alexander braid closure β̂ ≅ 4₁ (statically inferred as 1-component Knot)",
             "1D Connected sum & mirror: Square Knot 3₁ # 3̄₁ (amphichiral, w=0, ribbon slice)",
             "Granny Knot 3₁ # 3₁ (chiral, w=+6, |det|=9) with seamless 3D Hermite bridge",
+        ],
+    ),
+    ExampleSpec(
+        id="case11",
+        badge="Case 11 · 3D",
+        title="Link Complement Retracts: Unlinked vs. Linked Circles in R³",
+        subtitle="双面板对比 R³\\(A∪B) 的形变收缩：非环链 A, B 收缩至 S¹∨S¹∨S²∨S² (π₁ ≅ Z*Z) vs 霍普夫环链 A, B 收缩至 S²∨(S¹×S¹) (π₁ ≅ Z×Z)",
+        tex_file="case11_link_complement_retracts.tex",
+        style_file=None,
+        highlights=[
+            "Unlinked A ∪ B: R³ \\ (A ∪ B) ≃ S¹ ∨ S¹ ∨ S² ∨ S² (χ = 1, π₁ ≅ Z * Z) at exact wedge point x₀",
+            "Linked A ∪ B (Hopf): R³ \\ (A ∪ B) ≃ S² ∨ (S¹ × S¹) (χ = 1, π₁ ≅ Z × Z) with exact S² ∩ T² = {x₀}",
+            "Static homotopy verification via \\DeformationRetract(U, target) (catches mismatched retracts with E213)",
+            "Original 3D horizontal-ring / vertical-bouquet & horizontal-torus layout across all 3 global presets",
+        ],
+    ),
+    ExampleSpec(
+        id="case12",
+        badge="Case 12 · Cover",
+        title="5-Sheeted Cyclic Covering Space p: Σ₁₁ → Σ₃",
+        subtitle="C₅ 旋转对称高亏格覆盖曲面（黎曼–赫尔维茨 g = 1 + 5(3−1) = 11）、5 条原像提升圆 C₁…C₅ 与无框竖直映射箭头 p",
+        tex_file="case12_cyclic_covering.tex",
+        style_file=None,
+        highlights=[
+            "Riemann-Hurwitz static inference: Cover[sheets=5](Σ₃, C) → Σ₁₁ (g=11, χ=-20)",
+            "C₅-symmetric implicit SDF surface (1 central hub + 5 radial 2-handle arms)",
+            "Exact ray-marched preimage lifts C₁, …, C₅ = p⁻¹(C) with front-solid / back-dashed HLR",
+            "Frameless 2x1 diagram layout with adaptive row heights and downward projection arrow p",
+        ],
+    ),
+    ExampleSpec(
+        id="case13",
+        badge="Case 13 · CW",
+        title="CW Homotopy Equivalence Sequence X → Y ← Z → W",
+        subtitle="环面粘接 4 个经圆盘 (X) → 压扁圆盘得 4 球环 (Y) ← 4 球链附 1-胞腔弧 (Z) → 楔和 (⋁₄ S²) ∨ S¹ (W)，全程 χ = 4",
+        tex_file="case13_cw_homotopy_sequence.tex",
+        style_file=None,
+        highlights=[
+            "Unified Euler characteristic verification: χ(X) = χ(Y) = χ(Z) = χ(W) = 4",
+            "Cell attachment \\Attach, quotient \\Quotient, and wedge sum S² ∨ S² ∨ S² ∨ S² ∨ S¹",
+            "3-state external opaque masking in Y (front spheres cleanly cull rear sphere equators)",
+            "Frameless 1x4 diagram with bidirectional arrows (X → Y ← Z → W) and math captions",
         ],
     ),
 ]
@@ -283,6 +331,37 @@ ERROR_DEMOS: List[Dict[str, str]] = [
             "\\begin{topodraw}\n"
             "  C \\coloneqq \\mathbb{S}^1 \\sqcup \\mathbb{S}^1 \\\\\n"
             "  L \\coloneqq \\Embed[link=borromean](C, \\mathbb{R}^3)\n"
+            "\\end{topodraw}"
+        ),
+    },
+    {
+        "title": "循环覆盖基曲面亏格不足 g < 2 (E200)",
+        "expected": "E200",
+        "note": "\\Cover[sheets=n] 构造高亏格对称星形循环覆盖要求闭可定向基曲面满足 g ≥ 2，环面 T² (g=1) 在编译期被拦截",
+        "code": "\\begin{topodraw}\n  \\widetilde{T} \\coloneqq \\Cover[sheets=3](\\mathbb{T}^2)\n\\end{topodraw}",
+    },
+    {
+        "title": "覆盖提升页码越界 (E206)",
+        "expected": "E206",
+        "note": "3 叶循环覆盖仅有第 1..3 条提升曲线，\\Lift 请求第 4 页在静态检查阶段被立即拦截",
+        "code": (
+            "\\begin{topodraw}\n"
+            "  S \\coloneqq \\Sigma_3 \\\\\n"
+            "  C \\coloneqq \\Meridian(S, 3) \\\\\n"
+            "  \\widetilde{S} \\coloneqq \\Cover[sheets=3](S, C) \\\\\n"
+            "  C_4 \\coloneqq \\Lift(\\widetilde{S}, C, 4)\n"
+            "\\end{topodraw}"
+        ),
+    },
+    {
+        "title": "补空间形变收缩同伦型不匹配 (E213)",
+        "expected": "E213",
+        "note": "霍普夫环链的补空间形变收缩为 S² ∨ (S¹ × S¹)（π₁ ≅ Z×Z），声明其收缩为非环链的 S¹ ∨ S¹ ∨ S² ∨ S² 在编译期被拦截",
+        "code": (
+            "\\begin{topodraw}\n"
+            "  L \\coloneqq \\Embed[link=hopf](\\mathbb{S}^1 \\sqcup \\mathbb{S}^1, \\mathbb{R}^3) \\\\\n"
+            "  U \\coloneqq \\mathbb{R}^3 \\setminus L \\\\\n"
+            "  R \\coloneqq \\DeformationRetract(U, \\mathbb{S}^1 \\vee \\mathbb{S}^1 \\vee \\mathbb{S}^2 \\vee \\mathbb{S}^2)\n"
             "\\end{topodraw}"
         ),
     },
@@ -446,18 +525,18 @@ def compile_payload(rendered_images: Dict[str, List[str]]) -> Dict[str, Any]:
                 ],
             }
 
-        # Stage 2 + Stage 3 real geometric vector rendering (default + alternate style)
+        # Stage 2 + Stage 3 real geometric vector rendering across ALL built-in presets
         FIGURES_DIR.mkdir(parents=True, exist_ok=True)
         stem = tex_path.stem
-        default_svg_path = FIGURES_DIR / f"{stem}.svg"
-        rfig_default = render_ir_figure(ir, base_dir=tex_path.parent)
-        default_svg_path.write_text(export_svg(rfig_default), encoding="utf-8")
-
-        default_preset = ir.figures[0].style_preset if ir.figures else "hatcher_bw"
-        alt_preset = "hatcher_bw" if default_preset != "hatcher_bw" else "modern_shaded"
-        alt_svg_path = FIGURES_DIR / f"{stem}_{alt_preset}.svg"
-        rfig_alt = render_ir_figure(ir, base_dir=tex_path.parent, style_override=alt_preset)
-        alt_svg_path.write_text(export_svg(rfig_alt), encoding="utf-8")
+        style_svgs: Dict[str, str] = {}
+        for preset in BUILTIN_STYLE_PRESETS:
+            svg_p = FIGURES_DIR / f"{stem}_{preset}.svg"
+            rfig_p = render_ir_figure(ir, base_dir=tex_path.parent, style_override=preset)
+            svg_text = export_svg(rfig_p)
+            svg_p.write_text(svg_text, encoding="utf-8")
+            style_svgs[preset] = f"figures/{svg_p.name}"
+            if preset == DEFAULT_STYLE_PRESET:
+                (FIGURES_DIR / f"{stem}.svg").write_text(svg_text, encoding="utf-8")
 
         png_candidate = FIGURES_DIR / f"{stem}.png"
 
@@ -472,11 +551,9 @@ def compile_payload(rendered_images: Dict[str, List[str]]) -> Dict[str, Any]:
                 "highlights": spec.highlights,
                 "style": style_info,
                 "images": rendered_images.get(spec.id, []),
-                "figure_svg": f"figures/{default_svg_path.name}",
+                "figure_svg": style_svgs[DEFAULT_STYLE_PRESET],
                 "figure_png": f"figures/{png_candidate.name}" if png_candidate.exists() else None,
-                "default_preset": default_preset,
-                "alt_preset": alt_preset,
-                "alt_figure_svg": f"figures/{alt_svg_path.name}",
+                "style_svgs": style_svgs,
                 "symbols": symbols,
                 "ir": ir.to_dict(),
             }
@@ -506,10 +583,34 @@ def compile_payload(rendered_images: Dict[str, List[str]]) -> Dict[str, Any]:
             }
         )
 
+    builtin_styles: List[Dict[str, Any]] = []
+    for preset in BUILTIN_STYLE_PRESETS:
+        spath = _BUILTIN_STYLES_DIR / f"{preset}.style"
+        stext = spath.read_text(encoding="utf-8") if spath.exists() else ""
+        sheet = parse_style(stext) if stext else None
+        meta = STYLE_PRESET_META.get(preset, {})
+        builtin_styles.append(
+            {
+                "id": preset,
+                "label": meta.get("label", preset),
+                "short": meta.get("short", preset),
+                "desc": meta.get("desc", ""),
+                "is_default": preset == DEFAULT_STYLE_PRESET,
+                "path": f"topodraw/styles/{preset}.style",
+                "source": stext,
+                "presets": [
+                    {"name": p.name, "extends": p.extends, "rule_count": len(p.rules)}
+                    for p in (sheet.presets if sheet else [])
+                ],
+            }
+        )
+
     demo_src = (EXAMPLES_DIR / "demo_source_mode.tex").read_text(encoding="utf-8")
     return {
         "cases": cases_data,
         "errors": errors_data,
+        "global_default_preset": DEFAULT_STYLE_PRESET,
+        "builtin_styles": builtin_styles,
         "demo_source_mode_tex": demo_src,
         "has_full_pdf": (PREVIEW_DIR / "demo_source_mode.pdf").exists(),
         "has_render_pdf": (PREVIEW_DIR / "demo_render_mode.pdf").exists(),
@@ -521,7 +622,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TopoDraw v1.0 — Full-Stack LaTeX Topology Compiler & Vector Renderer Workbench</title>
+  <title>TopoDraw v1.1 — Full-Stack LaTeX Topology Compiler & Vector Renderer Workbench</title>
   <style>
     :root {
       --bg: #f6f8fb;
@@ -1005,7 +1106,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="brand">
       <div class="brand-logo">TD</div>
       <div>
-        <h1>TopoDraw v1.0 · 全栈几何拓扑绘图工作台 (Stage 1 + 2 + 3)</h1>
+        <h1>TopoDraw v1.1 · 全栈几何拓扑绘图工作台 (Stage 1 + 2 + 3)</h1>
         <p>左侧查看 LaTeX 源码与样式表 · 右侧直接查看渲染出的矢量拓扑图、一键切换风格、mode=source 排版、静态类型检查与零三维 TIR</p>
       </div>
     </div>
@@ -1069,9 +1170,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="pane-body">
             <div id="tab-figure">
               <div class="zoom-bar">
-                <span id="figureCaption">Stage 2 几何实现 + Stage 3 HLR 消隐与光影渲染输出</span>
-                <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                  <button id="toggleStyleBtn" class="btn" type="button">切换对比风格</button>
+                <span id="figureCaption">全局默认风格渲染输出 · 任意图均可在所有内置风格间零修改切换</span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                  <div id="styleSwitcher" class="view-tabs" style="gap:4px;"></div>
                   <a id="openSvgLink" class="btn" href="#" target="_blank">单独打开 SVG</a>
                 </div>
               </div>
@@ -1137,7 +1238,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     let activeCaseIdx = 0;
     let activeRightTab = "figure";
     let zoomPct = "100%";
-    let useAltStyle = false;
+    let activeStylePreset = DATA.global_default_preset || "modern_shaded";
 
     function esc(s) {
       return String(s)
@@ -1412,8 +1513,48 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <p class="desc">红色虚线表示 <code>orientation_flip = true</code>（定向翻转粘合），彩色实线表示定向保持粘合。</p>
             <div class="svg-box">${renderPolygonMeshSVG(s)}</div>
           </div>`;
+        } else if (s.repr_format === "SymmetricCoveringSurface") {
+          const rd = s.repr_data || {};
+          html += `<div class="ir-card">
+            <h4><span>循环覆盖曲面 SymmetricCoveringSurface · <code>${esc(s.id)}</code></span>
+              <span class="badge-ok">C_${esc(rd.sheets || "?")} 对称 · g=${s.invariants.genus_or_crosscaps}, χ=${s.invariants.euler_char}</span>
+            </h4>
+            <p class="desc">由基曲面 <code>${esc(rd.base_surface || "S")}</code>（g=${esc(rd.base_genus || "?")}）经 ${esc(rd.sheets || "?")} 叶循环覆盖生成：1 个中央枢孔 + ${esc(rd.sheets || "?")} 条径向悬臂，每臂含 ${esc(rd.arm_handles || "?")} 个环柄（黎曼–赫尔维茨公式）。</p>
+          </div>`;
         }
       });
+
+      // 1B. 3-Manifolds, Meridian Disks & CW Complexes
+      const m3s = ents.filter(e => e.kind === "Manifold3D");
+      const disks = ents.filter(e => e.kind === "SubmanifoldDisk");
+      const cws = ents.filter(e => e.kind === "CWComplex");
+      if (m3s.length || disks.length || cws.length) {
+        let cwHtml = "";
+        m3s.forEach(m => {
+          cwHtml += `<div style="margin-bottom:8px;">
+            <strong>${esc(m.id)}</strong> · 3-Manifold <code>${esc(m.topology)}</code>
+            <span class="badge-ok">dim=3 · ∂=${esc(m.boundary_count)} · χ=${esc(m.euler_char)}</span>
+          </div>`;
+        });
+        disks.forEach(d => {
+          cwHtml += `<div style="margin-bottom:8px;">
+            <strong>${esc(d.id)}</strong> · SubmanifoldDisk on <code>${esc(d.host_surface)}</code>
+            <span class="pill">count=${esc(d.multiplicity)}</span>
+          </div>`;
+        });
+        cws.forEach(cw => {
+          const pstr = Object.entries(cw.params || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+          cwHtml += `<div style="margin-bottom:8px;">
+            <strong>${esc(cw.id)}</strong> · CWComplex (<code>${esc(cw.cw_kind)}</code>)
+            <span class="badge-ok">χ=${esc(cw.euler_char)}</span>
+            ${pstr ? `<span class="chip" style="margin-left:6px;">${esc(pstr)}</span>` : ""}
+          </div>`;
+        });
+        html += `<div class="ir-card">
+          <h4><span>三维流形容器与 CW 复形构造</span><span class="badge-ok">${m3s.length + disks.length + cws.length} 个实体</span></h4>
+          ${cwHtml}
+        </div>`;
+      }
 
       // 2. Curves & Dehn-Thurston Coordinates
       const curves = ents.filter(e => e.kind === "CurveOnSurface");
@@ -1539,15 +1680,21 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (fig) {
         const pRows = fig.panels.map((p, i) => `<tr>
           <td>Panel ${i + 1}</td>
-          <td>${esc(p.title_latex || "(Default)")}</td>
+          <td>${esc(p.title_latex || p.caption_latex || "(Default)")}</td>
           <td class="mono">${esc(p.style_preset || fig.style_preset)}</td>
           <td class="mono">${esc(p.items.map(it => `${it.entity}[${it.role}]`).join(", "))}</td>
         </tr>`).join("");
+        const arrHtml = (fig.arrows && fig.arrows.length)
+          ? `<div class="highlights" style="margin-top:8px;">` + fig.arrows.map(a =>
+              `<span class="chip">Panel ${a.src_panel + 1} → Panel ${a.dst_panel + 1}${a.label_latex ? " (" + esc(a.label_latex) + ")" : ""}</span>`
+            ).join("") + `</div>`
+          : "";
         html += `<div class="ir-card">
-          <h4><span>多面板视图绑定 · layout=${esc(fig.layout)}</span><span class="pill">preset=${esc(fig.style_preset)}</span></h4>
+          <h4><span>多面板视图绑定 · layout=${esc(fig.layout)}${fig.show_frames === false ? " · frameless" : ""}</span><span class="pill">preset=${esc(fig.style_preset)}</span></h4>
           <div style="overflow-x:auto;">
-            <table><thead><tr><th>Panel</th><th>Title (LaTeX)</th><th>Style</th><th>Semantic Items</th></tr></thead><tbody>${pRows}</tbody></table>
+            <table><thead><tr><th>Panel</th><th>Title / Caption</th><th>Style</th><th>Semantic Items</th></tr></thead><tbody>${pRows}</tbody></table>
           </div>
+          ${arrHtml}
         </div>`;
       }
 
@@ -1566,24 +1713,36 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       renderCodeBlock(document.getElementById("sourceCode"), c.source, true);
 
       const drawer = document.getElementById("styleDrawer");
-      if (c.style) {
+      const activeStyleInfo = (DATA.builtin_styles || []).find(s => s.id === activeStylePreset) || c.style;
+      if (activeStyleInfo && activeStyleInfo.source) {
         drawer.classList.remove("hidden");
-        document.getElementById("styleDrawerTitle").textContent = `配套样式表：${c.style.path}`;
-        const pInfo = c.style.presets.map(p => `@preset ${p.name}${p.extends ? " extends " + p.extends : ""} (${p.rule_count} rules)`).join(", ");
+        document.getElementById("styleDrawerTitle").textContent = `当前激活样式表：${activeStyleInfo.path}`;
+        const pInfo = activeStyleInfo.presets.map(p => `@preset ${p.name}${p.extends ? " extends " + p.extends : ""} (${p.rule_count} rules)`).join(", ");
         document.getElementById("stylePresetBadge").textContent = `✓ ${pInfo}`;
-        renderCodeBlock(document.getElementById("styleCode"), c.style.source, false);
+        renderCodeBlock(document.getElementById("styleCode"), activeStyleInfo.source, false);
       } else {
         drawer.classList.add("hidden");
       }
 
-      // Tab 0: Real Rendered Topology Vector Figure (Stage 2 + Stage 3)
+      // Tab 0: Real Rendered Topology Vector Figure (Stage 2 + Stage 3, free style switching)
       const figStage = document.getElementById("figureStage");
-      const activeSvg = useAltStyle ? c.alt_figure_svg : c.figure_svg;
-      const activePreset = useAltStyle ? c.alt_preset : c.default_preset;
-      const otherPreset = useAltStyle ? c.default_preset : c.alt_preset;
+      const activeSvg = (c.style_svgs && c.style_svgs[activeStylePreset]) || c.figure_svg;
+      const styleMeta = (DATA.builtin_styles || []).find(s => s.id === activeStylePreset);
+      const defTag = activeStylePreset === DATA.global_default_preset ? " · 全局默认" : "";
       document.getElementById("figureCaption").innerHTML =
-        `当前渲染风格：<code>${esc(activePreset)}</code>（同一份 LaTeX 源码零修改切换风格）`;
-      document.getElementById("toggleStyleBtn").textContent = `零修改切换为 ${otherPreset}`;
+        `当前风格：<code>${esc(activeStylePreset)}</code>（${esc(styleMeta ? styleMeta.label : activeStylePreset)}${defTag}）— 任意图形均可零修改自由切换`;
+      const switcher = document.getElementById("styleSwitcher");
+      switcher.innerHTML = (DATA.builtin_styles || []).map(st => {
+        const isAct = st.id === activeStylePreset;
+        const badge = st.is_default ? "（默认）" : "";
+        return `<button class="vtab ${isAct ? "active" : ""}" type="button" data-preset="${esc(st.id)}" title="${esc(st.desc)}">${esc(st.label)}${badge}</button>`;
+      }).join("");
+      switcher.querySelectorAll("button[data-preset]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          activeStylePreset = btn.dataset.preset;
+          renderActiveCase();
+        });
+      });
       document.getElementById("openSvgLink").href = activeSvg;
       figStage.innerHTML = `<img src="${esc(activeSvg)}" alt="${esc(c.title)}" style="width:100%; max-width:960px;" />`;
 
@@ -1669,7 +1828,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           } else {
             activeMode = "case";
             activeCaseIdx = Number(btn.dataset.idx);
-            useAltStyle = false;
           }
           syncMode();
         });
@@ -1722,11 +1880,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     document.getElementById("themeBtn").addEventListener("click", () => {
       const cur = document.documentElement.getAttribute("data-theme");
       document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
-    });
-
-    document.getElementById("toggleStyleBtn").addEventListener("click", () => {
-      useAltStyle = !useAltStyle;
-      renderActiveCase();
     });
 
     if (!DATA.has_full_pdf) {

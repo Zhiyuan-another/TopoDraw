@@ -1,4 +1,6 @@
-"""TopoDraw v1.0 — LaTeX-Native Geometric Topology Drawing Compiler (Stages 1, 2 & 3)."""
+"""TopoDraw v1.1 — LaTeX-Native Geometric Topology Drawing Compiler (Stages 1, 2 & 3)."""
+
+__version__ = "1.1.0"
 
 from .errors import SourceSpan, TopoDrawError
 from .lowering import compile_source, lower_to_ir

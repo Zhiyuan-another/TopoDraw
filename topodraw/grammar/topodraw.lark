@@ -68,6 +68,7 @@ type_arg_list: type_arg (COMMA type_arg)*
 ?sum_expr: prod_expr
          | sum_expr OP_CONN prod_expr      -> binop_conn
          | sum_expr OP_DISJOINT prod_expr  -> binop_disjoint
+         | sum_expr OP_WEDGE prod_expr     -> binop_wedge
 
 ?prod_expr: comp_expr
           | prod_expr OP_TIMES comp_expr   -> binop_times
@@ -121,6 +122,7 @@ OP_EQUIV.3:         /\\sim(?![A-Za-z])/
 OP_SETMINUS.3:      /\\setminus(?![A-Za-z])/
 OP_CONN.3:          /\\#|\\conn(?![A-Za-z])/
 OP_DISJOINT.3:      /\\(?:sqcup|amalg)(?![A-Za-z])/
+OP_WEDGE.3:         /\\vee(?![A-Za-z])/
 OP_TIMES.3:         /\\times(?![A-Za-z])/
 OP_COMPOSE.3:       /\\circ(?![A-Za-z])/
 KW_PARTIAL.3:       /\\partial(?![A-Za-z])/
@@ -135,19 +137,19 @@ BB_SYMBOL.5: /\\mathbb\{R\}\\mathrm\{P\}|\\mathbb\{RP\}|\\mathbb\{R\}P(?![A-Za-z
 SIGMA_SYMBOL.4: /\\Sigma(?![A-Za-z])/
 
 // Built-in Topological Operators (sorted longest-first with word boundary)
-OP_MACRO.4: /\\(?:LatticeTriangulate|DeformationRetract|MinimalCrossing|PlanarDiagram|BraidClosure|GeodesicMesh|SurfaceGraph|KleinBottle|Triangulate|MobiusBand|PantsGraph|DualGraph|TorusKnot|TorusLink|Longitude|Meridian|Puncture|Geodesic|Vertices|CapDisk|Annulus|Immerse|Polygon|Surgery|SelfInt|Bridge|Mirror|Points|Braid|Embed|Edges|Faces|Pants|Point|Relax|Spine|Waist|Curve|Core|Cuff|Dehn|Glue|Knot|Link|Cut)(?![A-Za-z])/
+OP_MACRO.4: /\\(?:LatticeTriangulate|DeformationRetract|MinimalCrossing|PlanarDiagram|BraidClosure|GeodesicMesh|MeridianDisk|SurfaceGraph|KleinBottle|Triangulate|MobiusBand|PantsGraph|DualGraph|TorusKnot|TorusLink|Longitude|Meridian|Puncture|Geodesic|Vertices|Quotient|CapDisk|Annulus|Equator|Immerse|Polygon|Surgery|SelfInt|Attach|Bridge|Mirror|Points|Braid|Cover|Embed|Edges|Faces|Pants|Point|Relax|Spine|Waist|Curve|Core|Cuff|Dehn|Glue|Knot|Lift|Link|Cut)(?![A-Za-z])/
 
 // Semantic View Directives
-VIEW_MACRO.4: /\\(?:Annotate|Render|Export|Focus)(?![A-Za-z])/
+VIEW_MACRO.4: /\\(?:Annotate|Render|Export|Focus|Arrow)(?![A-Za-z])/
 
 // Static Type Annotation Names
-TYPE_MACRO.4: /\\(?:SimpleClosedCurve|TwoSidedCurve|OneSidedCurve|CurveManifold|Triangulation|SpatialGraph|Manifold|Surface)(?![A-Za-z])/
+TYPE_MACRO.4: /\\(?:SimpleClosedCurve|TwoSidedCurve|OneSidedCurve|CurveManifold|Triangulation|SpatialGraph|CWComplex|Manifold|Surface)(?![A-Za-z])/
 
 // Text / mathrm labels (supports up to 3 levels of nested braces)
 TEXT_LIT.4: /\\(?:text|mathrm)\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/
 
-// Math Identifiers: \mathcal{X}, \mathscr{X}, \mathfrak{X}, Greek macros, single Latin letter
-IDENT_BASE.3: /\\(?:mathcal|mathscr)\{[A-Z]\}|\\mathfrak\{[A-Za-z]\}|\\(?:varepsilon|vartheta|upsilon|Upsilon|epsilon|lambda|Lambda|varphi|alpha|gamma|Gamma|delta|Delta|theta|Theta|kappa|omega|Omega|sigma|beta|zeta|iota|phi|Phi|psi|Psi|chi|eta|tau|rho|mu|nu|xi|Xi|pi|Pi)(?![A-Za-z])|[A-Za-z]/
+// Math Identifiers: \mathcal{X}, \mathscr{X}, \mathfrak{X}, \widetilde{X}, Greek macros, single Latin letter
+IDENT_BASE.3: /\\(?:mathcal|mathscr)\{[A-Z]\}|\\mathfrak\{[A-Za-z]\}|\\(?:widetilde|widehat|tilde|bar)\{[A-Za-z]\}|\\(?:varepsilon|vartheta|upsilon|Upsilon|epsilon|lambda|Lambda|varphi|alpha|gamma|Gamma|delta|Delta|theta|Theta|kappa|omega|Omega|sigma|beta|zeta|iota|phi|Phi|psi|Psi|chi|eta|tau|rho|mu|nu|xi|Xi|pi|Pi)(?![A-Za-z])|[A-Za-z]/
 
 // Unbraced single-token subscript/superscript atom (enforces LaTeX rule)
 SINGLE_SCRIPT_ATOM.2: /\\(?:varepsilon|vartheta|upsilon|Upsilon|epsilon|lambda|Lambda|varphi|alpha|gamma|Gamma|delta|Delta|theta|Theta|kappa|omega|Omega|sigma|beta|zeta|iota|phi|Phi|psi|Psi|chi|eta|tau|rho|mu|nu|xi|Xi|pi|Pi)(?![A-Za-z])|[A-Za-z0-9]/

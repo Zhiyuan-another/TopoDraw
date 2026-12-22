@@ -1,0 +1,30 @@
+\begin{topofigure}[layout=1x2]
+  \begin{topodraw}
+    % 1. Two abstract circles A, B embedded in R^3 as unlinked vs. Hopf-linked
+    A &\coloneqq \mathbb{S}^1 \\
+    B &\coloneqq \mathbb{S}^1 \\
+    L_{\text{un}} : \SpatialGraph &\coloneqq \Embed[link=unlink](A \sqcup B, \mathbb{R}^3) \\
+    L_{\text{lk}} : \SpatialGraph &\coloneqq \Embed[link=hopf](A \sqcup B, \mathbb{R}^3) \\
+    % 2. Complements R^3 \setminus (A \cup B) and verified CW deformation retracts
+    U_{\text{un}} &\coloneqq \mathbb{R}^3 \setminus L_{\text{un}} \\
+    R_{\text{un}} : \CWComplex &\coloneqq \DeformationRetract(U_{\text{un}}, \mathbb{S}^1 \vee \mathbb{S}^1 \vee \mathbb{S}^2 \vee \mathbb{S}^2) \\
+    U_{\text{lk}} &\coloneqq \mathbb{R}^3 \setminus L_{\text{lk}} \\
+    R_{\text{lk}} : \CWComplex &\coloneqq \DeformationRetract(U_{\text{lk}}, \mathbb{S}^2 \vee (\mathbb{S}^1 \times \mathbb{S}^1))
+  \end{topodraw}
+
+  \begin{panel}[title={Unlinked Circles: $\mathbb{R}^3 \setminus (A \cup B) \simeq \mathbb{S}^1 \vee \mathbb{S}^1 \vee \mathbb{S}^2 \vee \mathbb{S}^2$}, caption={$\pi_1(\mathbb{R}^3 \setminus (A \cup B)) \cong \mathbb{Z} * \mathbb{Z}$}]
+    &\Render[role=emphasis](L_{\text{un}}) \\
+    &\Render[role=shell](R_{\text{un}}) \\
+    &\Annotate[component=1](L_{\text{un}}, \text{$A$}) \\
+    &\Annotate[component=2](L_{\text{un}}, \text{$B$}) \\
+    &\Annotate(R_{\text{un}}, \text{$x_0$})
+  \end{panel}
+
+  \begin{panel}[title={Linked Circles (Hopf): $\mathbb{R}^3 \setminus (A \cup B) \simeq \mathbb{S}^2 \vee (\mathbb{S}^1 \times \mathbb{S}^1)$}, caption={$\pi_1(\mathbb{R}^3 \setminus (A \cup B)) \cong \mathbb{Z} \times \mathbb{Z}$}]
+    &\Render[role=emphasis](L_{\text{lk}}) \\
+    &\Render[role=shell](R_{\text{lk}}) \\
+    &\Annotate[component=1](L_{\text{lk}}, \text{$A$}) \\
+    &\Annotate[component=2](L_{\text{lk}}, \text{$B$}) \\
+    &\Annotate(R_{\text{lk}}, \text{$x_0$})
+  \end{panel}
+\end{topofigure}

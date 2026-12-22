@@ -49,7 +49,9 @@ _SUBTYPE_PARENTS: Dict[str, Tuple[str, ...]] = {
     "Surface": ("Manifold",),
     "OrientableSurface": ("Surface",),
     "NonOrientableSurface": ("Surface",),
+    "Manifold3D": ("Manifold",),
     "Open3Manifold": ("Manifold",),
+    "CWComplex": ("TopoObj",),
     "RealizedManifold": ("TopoObj",),
     "EmbeddedManifold": ("RealizedManifold",),
     "ImmersedManifold": ("RealizedManifold",),
@@ -127,6 +129,39 @@ class TypeRecord:
                 ambient=self.ambient,
                 metadata=dict(self.metadata),
             )
+        return None
+
+    def as_boundary_surface_view(self) -> Optional["TypeRecord"]:
+        """Project a 2D surface OR the boundary of a 3D compact manifold (B^3, S^1 x D^2) onto a Surface view."""
+        sv = self.as_surface_view()
+        if sv is not None:
+            return sv
+        if (is_subtype(self.kind, "Manifold3D") or (is_subtype(self.kind, "RealizedManifold") and self.dim == 3)):
+            topo = self.metadata.get("topology")
+            if topo == "ball3":
+                return TypeRecord(
+                    kind="OrientableSurface",
+                    dim=2,
+                    orientable=True,
+                    closed=True,
+                    boundary_count=0,
+                    genus_or_crosscaps=0,
+                    euler_char=2,
+                    ambient=self.ambient,
+                    metadata={"topology": "sphere", **self.metadata},
+                )
+            if topo == "solid_torus":
+                return TypeRecord(
+                    kind="OrientableSurface",
+                    dim=2,
+                    orientable=True,
+                    closed=True,
+                    boundary_count=0,
+                    genus_or_crosscaps=1,
+                    euler_char=0,
+                    ambient=self.ambient,
+                    metadata={"topology": "torus", **self.metadata},
+                )
         return None
 
 
@@ -722,12 +757,12 @@ class TypeChecker:
     def _check_directive(self, stmt: DirectiveStmt, scope: Dict[SymbolKey, TypeRecord]) -> None:
         if stmt.macro == "\\Render":
             role = stmt.options.get("role", "primary")
-            if role not in {"primary", "context", "emphasis", "auxiliary"}:
+            if role not in {"primary", "context", "emphasis", "auxiliary", "shell"}:
                 raise TopoDrawError(
                     code="E301",
                     name="InvalidSemanticRole",
                     message=f"Unknown semantic role '{role}' in \\Render.",
-                    hint="Valid semantic roles are: primary, context, emphasis, auxiliary.",
+                    hint="Valid semantic roles are: primary, context, emphasis, auxiliary, shell.",
                     span=stmt.span,
                 )
             for arg in stmt.args:
@@ -740,7 +775,7 @@ class TypeChecker:
                     message="\\Annotate requires 2 arguments: (target_object, \\text{label}).",
                     span=stmt.span,
                 )
-            self._infer_expr(stmt.args[0], scope)
+            t_rec = self._infer_expr(stmt.args[0], scope)
             lbl = self._infer_expr(stmt.args[1], scope)
             if lbl.kind != "Text":
                 raise TopoDrawError(
@@ -749,6 +784,44 @@ class TypeChecker:
                     message="Second argument of \\Annotate must be a \\text{...} or \\mathrm{...} label.",
                     span=stmt.args[1].span or stmt.span,
                 )
+            if "component" in stmt.options:
+                try:
+                    c_idx = int(str(stmt.options["component"]))
+                except ValueError:
+                    raise TopoDrawError(
+                        code="E200",
+                        name="InvalidComponentIndex",
+                        message=f"\\Annotate[component=...] requires an integer index; got {stmt.options['component']!r}.",
+                        span=stmt.span,
+                    )
+                max_c = int(t_rec.metadata.get("components", 1))
+                if c_idx < 1 or c_idx > max_c:
+                    raise TopoDrawError(
+                        code="E206",
+                        name="IndexOutOfRange",
+                        message=f"\\Annotate component index {c_idx} out of range 1..{max_c}.",
+                        span=stmt.span,
+                    )
+        elif stmt.macro == "\\Arrow":
+            if len(stmt.args) not in (2, 3):
+                raise TopoDrawError(
+                    code="E200",
+                    name="ArityError",
+                    message="\\Arrow expects (src, dst) or (src, dst, \\text{label}).",
+                    span=stmt.span,
+                )
+            for endpoint in stmt.args[:2]:
+                if self._eval_int(endpoint) is None:
+                    self._infer_expr(endpoint, scope)
+            if len(stmt.args) == 3:
+                lbl = self._infer_expr(stmt.args[2], scope)
+                if lbl.kind != "Text":
+                    raise TopoDrawError(
+                        code="E200",
+                        name="InvalidArrowLabel",
+                        message="Third argument of \\Arrow must be a \\text{...} or \\mathrm{...} label.",
+                        span=stmt.args[2].span or stmt.span,
+                    )
         elif stmt.macro in {"\\Focus", "\\Export"}:
             for arg in stmt.args:
                 self._infer_expr(arg, scope)
@@ -1114,6 +1187,20 @@ class TypeChecker:
                 return self._record(expr, TypeRecord(kind="OrientableSurface", dim=2, orientable=True, closed=True, boundary_count=0, genus_or_crosscaps=1, euler_char=0))
             elif c == "D" and exp == 2:
                 return self._record(expr, TypeRecord(kind="OrientableSurface", dim=2, orientable=True, closed=False, boundary_count=1, genus_or_crosscaps=0, euler_char=1))
+            elif c == "D" and exp == 3:
+                return self._record(
+                    expr,
+                    TypeRecord(
+                        kind="Manifold3D",
+                        dim=3,
+                        orientable=True,
+                        closed=False,
+                        boundary_count=1,
+                        genus_or_crosscaps=0,
+                        euler_char=1,
+                        metadata={"topology": "ball3"},
+                    ),
+                )
             elif c == "RP" and exp == 2:
                 return self._record(expr, TypeRecord(kind="NonOrientableSurface", dim=2, orientable=False, closed=True, boundary_count=0, genus_or_crosscaps=1, euler_char=1))
             raise TopoDrawError(
@@ -1147,6 +1234,37 @@ class TypeChecker:
 
     def _infer_call(self, expr: CallExpr, scope: Dict[SymbolKey, TypeRecord]) -> TypeRecord:
         callee = expr.callee
+
+        # Functional alias: \Sigma(g) or \Sigma(g, b) -> OrientableSurface \Sigma_{g,b}
+        if isinstance(callee, SigmaExpr):
+            if len(expr.args) not in (1, 2):
+                raise TopoDrawError(
+                    code="E200",
+                    name="InvalidSigmaIndices",
+                    message="\\Sigma expects 1 or 2 non-negative integer arguments (g) or (g, b).",
+                    span=expr.span,
+                )
+            g = self._eval_int(expr.args[0])
+            b = self._eval_int(expr.args[1]) if len(expr.args) == 2 else 0
+            if g is None or b is None or g < 0 or b < 0:
+                raise TopoDrawError(
+                    code="E200",
+                    name="InvalidSigmaIndices",
+                    message="Genus g and boundary count b of \\Sigma(g, b) must be non-negative integers.",
+                    span=expr.span,
+                )
+            return self._record(
+                expr,
+                TypeRecord(
+                    kind="OrientableSurface",
+                    dim=2,
+                    orientable=True,
+                    closed=(b == 0),
+                    boundary_count=b,
+                    genus_or_crosscaps=g,
+                    euler_char=2 - 2 * g - b,
+                ),
+            )
 
         # Special form: \Polygon\langle ... \rangle or \Polygon(...)
         if isinstance(callee, OpMacroExpr) and callee.name == "\\Polygon":
@@ -1238,6 +1356,27 @@ class TypeChecker:
             return k.display()
         return f"anon_surface_{id(arg_expr)}"
 
+    @staticmethod
+    def _wedge_summand_counts(rec: TypeRecord) -> Tuple[int, int, int]:
+        """Extract (spheres, circles, tori) summand counts for wedge sums & CW retracts."""
+        if rec.kind == "CWComplex" and (
+            "spheres" in rec.metadata or "circles" in rec.metadata or "tori" in rec.metadata
+        ):
+            return (
+                int(rec.metadata.get("spheres", 0)),
+                int(rec.metadata.get("circles", 0)),
+                int(rec.metadata.get("tori", 0)),
+            )
+        sv = rec.as_surface_view()
+        if sv is not None and sv.orientable and (sv.boundary_count or 0) == 0:
+            if sv.genus_or_crosscaps == 0:
+                return (1, 0, 0)
+            if sv.genus_or_crosscaps == 1:
+                return (0, 0, 1)
+        if is_subtype(rec.kind, "CurveManifold") and rec.closed:
+            return (0, int(rec.metadata.get("components", 1)), 0)
+        return (0, 0, 0)
+
     def _infer_op_call(
         self,
         op: OpMacroExpr,
@@ -1257,13 +1396,18 @@ class TypeChecker:
                 TypeRecord(kind="PointSet", dim=0, orientable=True, closed=True, euler_char=n),
             )
 
-        # Canonical curves on surfaces
+        # Canonical curves on surfaces (and boundaries of 3D compact manifolds)
         if name in {"\\Meridian", "\\Longitude", "\\Waist", "\\Cuff"}:
-            if len(args) != 2:
+            if name == "\\Meridian" and len(args) == 1:
+                s_rec = self._infer_expr(args[0], scope)
+                surf = s_rec.as_boundary_surface_view()
+                idx: Optional[int] = 1
+            elif len(args) == 2:
+                s_rec = self._infer_expr(args[0], scope)
+                surf = s_rec.as_boundary_surface_view() if name in {"\\Meridian", "\\Longitude"} else s_rec.as_surface_view()
+                idx = self._eval_int(args[1])
+            else:
                 raise TopoDrawError("E200", "ArityError", f"{name} expects (surface, index).", span=span)
-            s_rec = self._infer_expr(args[0], scope)
-            surf = s_rec.as_surface_view()
-            idx = self._eval_int(args[1])
             if surf is None or not surf.orientable or idx is None or idx < 1:
                 raise TopoDrawError(
                     "E200",
@@ -1279,6 +1423,9 @@ class TypeChecker:
                 raise TopoDrawError("E206", "IndexOutOfRange", f"\\Waist index {idx} must satisfy 1 <= i < {g}.", span=span)
             if name == "\\Cuff" and idx > b:
                 raise TopoDrawError("E206", "IndexOutOfRange", f"\\Cuff index {idx} exceeds boundary count {b}.", span=span)
+            count = int(opts.get("count", 1))
+            if count < 1:
+                raise TopoDrawError("E200", "InvalidArgument", f"{name}[count=k] requires integer k >= 1.", span=span)
             host_id = self._surface_host_id(args[0], s_rec)
             return TypeRecord(
                 kind="TwoSidedCurve",
@@ -1289,6 +1436,68 @@ class TypeChecker:
                 sidedness="TwoSided",
                 ambient=host_id,
                 host_surface=host_id,
+                metadata={"placement": opts.get("at"), "count": count},
+            )
+
+        if name == "\\Equator":
+            if len(args) != 1:
+                raise TopoDrawError("E200", "ArityError", "\\Equator expects (sphere_or_torus_or_ball).", span=span)
+            s_rec = self._infer_expr(args[0], scope)
+            surf = s_rec.as_boundary_surface_view()
+            if surf is None or not surf.orientable or (surf.genus_or_crosscaps not in {0, 1}) or (surf.boundary_count or 0) != 0:
+                raise TopoDrawError(
+                    "E200",
+                    "InvalidEquatorHost",
+                    "\\Equator requires a closed sphere (S^2 / B^3) or torus (T^2 / S^1 x D^2).",
+                    span=span,
+                )
+            host_id = self._surface_host_id(args[0], s_rec)
+            return TypeRecord(
+                kind="TwoSidedCurve",
+                dim=1,
+                orientable=True,
+                closed=True,
+                simple=True,
+                sidedness="TwoSided",
+                ambient=host_id,
+                host_surface=host_id,
+                metadata={"curve_kind": "equator", "placement": str(opts.get("plane", opts.get("position", "horizontal")))},
+            )
+
+        if name == "\\MeridianDisk":
+            if len(args) == 1:
+                s_rec = self._infer_expr(args[0], scope)
+                idx = 1
+            elif len(args) == 2:
+                s_rec = self._infer_expr(args[0], scope)
+                idx = self._eval_int(args[1])
+            else:
+                raise TopoDrawError("E200", "ArityError", "\\MeridianDisk expects (surface) or (surface, handle_index).", span=span)
+            surf = s_rec.as_boundary_surface_view()
+            if surf is None or not surf.orientable or idx is None or idx < 1:
+                raise TopoDrawError(
+                    "E200",
+                    "InvalidDiskHost",
+                    "\\MeridianDisk requires an orientable surface with genus >= 1 (or a solid torus).",
+                    span=span,
+                )
+            g = surf.genus_or_crosscaps or 0
+            if idx > g:
+                raise TopoDrawError("E206", "IndexOutOfRange", f"\\MeridianDisk index {idx} exceeds genus {g}.", span=span)
+            count = int(opts.get("count", 1))
+            if count < 1:
+                raise TopoDrawError("E200", "InvalidArgument", "\\MeridianDisk[count=k] requires k >= 1.", span=span)
+            host_id = self._surface_host_id(args[0], s_rec)
+            return TypeRecord(
+                kind="Submanifold",
+                dim=2,
+                orientable=True,
+                closed=False,
+                boundary_count=1,
+                euler_char=count,
+                ambient=host_id,
+                host_surface=host_id,
+                metadata={"submanifold_disk": True, "handle_index": idx, "placement": opts.get("at"), "count": count},
             )
 
         if name == "\\Bridge":
@@ -1316,12 +1525,23 @@ class TypeChecker:
 
         if name == "\\Core":
             if len(args) != 1:
-                raise TopoDrawError("E200", "ArityError", "\\Core expects (surface).", span=span)
+                raise TopoDrawError("E200", "ArityError", "\\Core expects (surface_or_solid_torus).", span=span)
             s_rec = self._infer_expr(args[0], scope)
+            host_id = self._surface_host_id(args[0], s_rec)
+            if (is_subtype(s_rec.kind, "Manifold3D") or (is_subtype(s_rec.kind, "RealizedManifold") and s_rec.dim == 3)) and s_rec.metadata.get("topology") == "solid_torus":
+                return TypeRecord(
+                    kind="SpatialGraph",
+                    dim=1,
+                    orientable=True,
+                    closed=True,
+                    simple=True,
+                    ambient=s_rec.ambient or "R3",
+                    host_surface=host_id,
+                    metadata={"core_of_solid_torus": True},
+                )
             surf = s_rec.as_surface_view()
             if surf is None:
-                raise TopoDrawError("E200", "InvalidArgument", "\\Core expects a Möbius band or Annulus.", span=span)
-            host_id = self._surface_host_id(args[0], s_rec)
+                raise TopoDrawError("E200", "InvalidArgument", "\\Core expects a Möbius band, Annulus, or solid torus S^1 x D^2.", span=span)
             if not surf.orientable and surf.genus_or_crosscaps == 1 and surf.boundary_count == 1:
                 return TypeRecord(
                     kind="OneSidedCurve",
@@ -1344,7 +1564,7 @@ class TypeChecker:
                     ambient=host_id,
                     host_surface=host_id,
                 )
-            raise TopoDrawError("E200", "InvalidCoreTarget", "\\Core is only defined for \\MobiusBand or \\Annulus.", span=span)
+            raise TopoDrawError("E200", "InvalidCoreTarget", "\\Core is only defined for \\MobiusBand, \\Annulus, or solid torus S^1 x D^2.", span=span)
 
         if name == "\\Curve":
             if len(args) != 3:
@@ -1517,14 +1737,29 @@ class TypeChecker:
                 euler_char=(surf.euler_char or 0) - n,
             )
 
-        # R^3 Embeddings & Immersions (2D Surfaces and 1D Knots/Links)
+        # R^3 / Container Embeddings (1D Knots/Links, 2D Surfaces, and 3D Compact Manifolds)
         if name == "\\Embed":
             if len(args) != 2:
-                raise TopoDrawError("E200", "ArityError", "\\Embed expects (manifold, ambient_space).", span=span)
+                raise TopoDrawError("E200", "ArityError", "\\Embed expects (manifold, ambient_space_or_container).", span=span)
             m_rec = self._infer_expr(args[0], scope)
             amb = self._infer_expr(args[1], scope)
-            if amb.kind != "AmbientSpace" or amb.ambient != "R3":
-                raise TopoDrawError("E200", "InvalidAmbient", "\\Embed target ambient space in v1.0 must be \\mathbb{R}^3.", span=span)
+            container_id: Optional[str] = None
+            if amb.kind == "AmbientSpace" and amb.ambient in {"R3", "S3"}:
+                amb_label = amb.ambient
+            elif is_subtype(amb.kind, "Manifold3D") or (is_subtype(amb.kind, "RealizedManifold") and amb.dim == 3):
+                container_id = self._surface_host_id(args[1], amb)
+                amb_label = amb.ambient or "R3"
+            elif (amb.as_surface_view() is not None and amb.as_surface_view().orientable
+                  and amb.as_surface_view().genus_or_crosscaps == 0 and (amb.as_surface_view().boundary_count or 0) == 0):
+                container_id = self._surface_host_id(args[1], amb)
+                amb_label = amb.ambient or "R3"
+            else:
+                raise TopoDrawError(
+                    "E200",
+                    "InvalidAmbient",
+                    "\\Embed target ambient must be \\mathbb{R}^3, \\mathbb{S}^3, a 3D container (e.g. \\mathbb{B}^3), or a bounding sphere \\mathbb{S}^2.",
+                    span=span,
+                )
             if is_subtype(m_rec.kind, "CurveManifold"):
                 comps = int(m_rec.metadata.get("components", 1))
                 if not m_rec.closed:
@@ -1535,7 +1770,22 @@ class TypeChecker:
                         span=span,
                     )
                 if "link" in opts:
-                    spec = resolve_link_spec(str(opts["link"]), span)
+                    raw_link = str(opts["link"]).strip().lower()
+                    if raw_link == "unlink" and comps >= 2:
+                        spec = {
+                            "canonical": f"unlink_{comps}",
+                            "rolfsen": f"0_1^{comps}",
+                            "components": comps,
+                            "crossing_number": 0,
+                            "chirality": 0,
+                            "linking_matrix": [[0] * comps for _ in range(comps)],
+                            "determinant": 0,
+                            "alternating": True,
+                            "hyperbolic": False,
+                            "split": True,
+                        }
+                    else:
+                        spec = resolve_link_spec(str(opts["link"]), span)
                     if comps != spec["components"]:
                         raise TopoDrawError(
                             code="E212",
@@ -1554,9 +1804,9 @@ class TypeChecker:
                         closed=True,
                         boundary_count=0,
                         euler_char=0,
-                        ambient="R3",
+                        ambient=amb_label,
                         map_kind="Embedding",
-                        metadata={**spec, "mirror": str(opts.get("mirror", "")).lower() in {"true", "1", "yes"}},
+                        metadata={**spec, "mirror": str(opts.get("mirror", "")).lower() in {"true", "1", "yes"}, "container": container_id},
                     )
                 if "knot" in opts:
                     if comps != 1:
@@ -1578,9 +1828,9 @@ class TypeChecker:
                         closed=True,
                         boundary_count=0,
                         euler_char=0,
-                        ambient="R3",
+                        ambient=amb_label,
                         map_kind="Embedding",
-                        metadata={**spec, "mirror": mirror_flag},
+                        metadata={**spec, "mirror": mirror_flag, "container": container_id},
                     )
                 if comps == 1:
                     spec = dict(KNOT_CATALOG["unknot"])
@@ -1591,9 +1841,9 @@ class TypeChecker:
                         closed=True,
                         boundary_count=0,
                         euler_char=0,
-                        ambient="R3",
+                        ambient=amb_label,
                         map_kind="Embedding",
-                        metadata=spec,
+                        metadata={**spec, "container": container_id},
                     )
                 return TypeRecord(
                     kind="Link",
@@ -1602,7 +1852,7 @@ class TypeChecker:
                     closed=True,
                     boundary_count=0,
                     euler_char=0,
-                    ambient="R3",
+                    ambient=amb_label,
                     map_kind="Embedding",
                     metadata={
                         "canonical": f"unlink_{comps}",
@@ -1610,10 +1860,30 @@ class TypeChecker:
                         "components": comps,
                         "crossing_number": 0,
                         "linking_matrix": [[0] * comps for _ in range(comps)],
+                        "container": container_id,
+                    },
+                )
+            if is_subtype(m_rec.kind, "Manifold3D"):
+                topo3 = str(m_rec.metadata.get("topology", "ball3"))
+                default_layout = "heegaard" if (container_id is not None and topo3 == "solid_torus") else "standard"
+                return TypeRecord(
+                    kind="EmbeddedManifold",
+                    dim=3,
+                    orientable=bool(m_rec.orientable),
+                    closed=bool(m_rec.closed),
+                    boundary_count=m_rec.boundary_count,
+                    genus_or_crosscaps=m_rec.genus_or_crosscaps,
+                    euler_char=m_rec.euler_char,
+                    ambient=amb_label,
+                    map_kind="Embedding",
+                    metadata={
+                        **m_rec.metadata,
+                        "container": container_id,
+                        "layout": str(opts.get("layout", default_layout)),
                     },
                 )
             if not is_subtype(m_rec.kind, "Surface"):
-                raise TopoDrawError("E200", "InvalidArgument", "\\Embed expects a 1D curve manifold or 2D surface.", span=span)
+                raise TopoDrawError("E200", "InvalidArgument", "\\Embed expects a 1D curve manifold, 2D surface, or 3D compact manifold.", span=span)
             if not m_rec.orientable and m_rec.closed:
                 raise TopoDrawError(
                     code="E203",
@@ -1630,8 +1900,13 @@ class TypeChecker:
                 boundary_count=m_rec.boundary_count,
                 genus_or_crosscaps=m_rec.genus_or_crosscaps,
                 euler_char=m_rec.euler_char,
-                ambient="R3",
+                ambient=amb_label,
                 map_kind="Embedding",
+                metadata={
+                    **m_rec.metadata,
+                    "container": container_id,
+                    "layout": str(opts.get("layout", "standard")),
+                },
             )
 
         # 1D Knots, Torus Knots/Links, Mirrors & Braid Closures
@@ -1866,6 +2141,86 @@ class TypeChecker:
                 )
             return TypeRecord(kind="SpatialGraph", dim=1, ambient="R3", metadata=dict(u_rec.metadata))
 
+        if name == "\\DeformationRetract":
+            if len(args) not in (1, 2):
+                raise TopoDrawError(
+                    "E200",
+                    "ArityError",
+                    "\\DeformationRetract expects (open_3_manifold) or (open_3_manifold, target_retract).",
+                    span=span,
+                )
+            u_rec = self._infer_expr(args[0], scope)
+            if u_rec.kind != "Open3Manifold":
+                raise TopoDrawError(
+                    "E200",
+                    "InvalidDeformationRetractTarget",
+                    f"\\DeformationRetract expects an Open3Manifold (e.g. \\mathbb{{R}}^3 \\setminus L); got '{u_rec.kind}'.",
+                    span=span,
+                )
+            obs_kind = str(u_rec.metadata.get("obstacle_kind") or "")
+            obs_canon = str(u_rec.metadata.get("obstacle_canonical") or "")
+            obs_comps = int(u_rec.metadata.get("obstacle_components") or 1)
+            obs_split = bool(u_rec.metadata.get("obstacle_split", False))
+
+            is_unlink = obs_kind in {"Knot", "Link"} and (
+                obs_canon == "unknot" or obs_canon.startswith("unlink") or obs_split
+            )
+            is_hopf = obs_kind == "Link" and obs_canon == "hopf"
+
+            if is_unlink or is_hopf:
+                if is_unlink:
+                    exp_s, exp_c, exp_t = obs_comps, obs_comps, 0
+                    retract_kind = "unlink_complement"
+                    pi1 = "Z" if obs_comps == 1 else " * ".join(["Z"] * obs_comps)
+                    exp_desc = (
+                        "S^1 v S^2"
+                        if obs_comps == 1
+                        else f"(V_{obs_comps} S^1) v (V_{obs_comps} S^2)"
+                    )
+                else:
+                    exp_s, exp_c, exp_t = 1, 0, 1
+                    retract_kind = "hopf_complement"
+                    pi1 = "Z x Z"
+                    exp_desc = "S^2 v (S^1 x S^1)"
+
+                if len(args) == 2:
+                    t_rec = self._infer_expr(args[1], scope)
+                    ts, tc, tt = self._wedge_summand_counts(t_rec)
+                    if (ts, tc, tt) != (exp_s, exp_c, exp_t):
+                        raise TopoDrawError(
+                            code="E213",
+                            name="IncompatibleDeformationRetract",
+                            message=(
+                                f"Complement of '{obs_canon}' deformation retracts onto {exp_desc} "
+                                f"(spheres={exp_s}, circles={exp_c}, tori={exp_t}, pi_1 = {pi1}), "
+                                f"not target (spheres={ts}, circles={tc}, tori={tt})."
+                            ),
+                            hint=(
+                                "Unlinked circles retract onto S^1 \\vee S^1 \\vee S^2 \\vee S^2 (\\pi_1 \\cong \\mathbb{Z}*\\mathbb{Z}); "
+                                "Hopf-linked circles retract onto S^2 \\vee (S^1 \\times S^1) (\\pi_1 \\cong \\mathbb{Z}\\times\\mathbb{Z})."
+                            ),
+                            span=args[1].span or span,
+                        )
+                return TypeRecord(
+                    kind="CWComplex",
+                    dim=2,
+                    orientable=True,
+                    closed=False,
+                    euler_char=1,
+                    ambient=u_rec.ambient or "R3",
+                    metadata={
+                        "retract_kind": retract_kind,
+                        "obstacle_canonical": obs_canon,
+                        "spheres": exp_s,
+                        "circles": exp_c,
+                        "tori": exp_t,
+                        "components": obs_comps,
+                        "fundamental_group": pi1,
+                    },
+                )
+            # Non-link 3D complements (e.g. Klein bottle immersion or B^3 \setminus V) retract onto 1D SpatialGraph
+            return TypeRecord(kind="SpatialGraph", dim=1, ambient="R3", metadata=dict(u_rec.metadata))
+
         if name == "\\PlanarDiagram":
             if len(args) != 1:
                 raise TopoDrawError("E200", "ArityError", "\\PlanarDiagram expects (spatial_graph).", span=span)
@@ -1922,6 +2277,166 @@ class TypeChecker:
                 raise TopoDrawError("E200", "InvalidArgument", "\\MinimalCrossing requires a PlanarDiagram.", span=span)
             return TypeRecord(kind="PlanarDiagram", dim=1, ambient="R2", metadata={**d_rec.metadata, "minimized": True})
 
+        # Cyclic covering spaces & lifted preimage curves (Capability 3)
+        if name == "\\Cover":
+            if len(args) not in (1, 2):
+                raise TopoDrawError("E200", "ArityError", "\\Cover expects (base_surface) or (base_surface, cut_curve).", span=span)
+            s_rec = self._infer_expr(args[0], scope)
+            surf = s_rec.as_surface_view()
+            if surf is None or not surf.orientable or not surf.closed or (surf.genus_or_crosscaps or 0) < 2:
+                raise TopoDrawError(
+                    "E200",
+                    "InvalidCoveringBase",
+                    "\\Cover[sheets=n] requires a closed orientable surface of genus g >= 2.",
+                    span=span,
+                )
+            if len(args) == 2:
+                c_rec = self._infer_expr(args[1], scope)
+                if not is_subtype(c_rec.kind, "TwoSidedCurve"):
+                    raise TopoDrawError(
+                        "E200",
+                        "InvalidCoveringCutCurve",
+                        "\\Cover cut curve must be a simple closed two-sided curve (TwoSidedCurve).",
+                        span=span,
+                    )
+            sheets = int(opts.get("sheets", 2))
+            if sheets < 2:
+                raise TopoDrawError("E200", "InvalidArgument", "\\Cover[sheets=n] requires integer n >= 2.", span=span)
+            base_g = surf.genus_or_crosscaps or 2
+            cov_g = 1 + sheets * (base_g - 1)
+            cov_chi = sheets * (2 - 2 * base_g)
+            base_id = self._surface_host_id(args[0], s_rec)
+            return TypeRecord(
+                kind="OrientableSurface",
+                dim=2,
+                orientable=True,
+                closed=True,
+                boundary_count=0,
+                genus_or_crosscaps=cov_g,
+                euler_char=cov_chi,
+                metadata={
+                    "covering_of": base_id,
+                    "sheets": sheets,
+                    "base_genus": base_g,
+                    "arm_handles": base_g - 1,
+                },
+            )
+
+        if name == "\\Lift":
+            if len(args) not in (2, 3):
+                raise TopoDrawError("E200", "ArityError", "\\Lift expects (cover_surface, base_curve) or (cover_surface, base_curve, sheet_index).", span=span)
+            cov_rec = self._infer_expr(args[0], scope)
+            c_rec = self._infer_expr(args[1], scope)
+            sheets = cov_rec.metadata.get("sheets")
+            if sheets is None or not is_subtype(cov_rec.kind, "Surface"):
+                raise TopoDrawError("E200", "InvalidLiftTarget", "\\Lift requires a covering surface produced by \\Cover.", span=span)
+            if not is_subtype(c_rec.kind, "TwoSidedCurve"):
+                raise TopoDrawError("E200", "InvalidLiftCurve", "\\Lift requires a TwoSidedCurve on the base surface.", span=span)
+            sheet_idx: Optional[int] = None
+            if len(args) == 3:
+                sheet_idx = self._eval_int(args[2])
+                if sheet_idx is None or sheet_idx < 1 or sheet_idx > int(sheets):
+                    raise TopoDrawError(
+                        "E206",
+                        "IndexOutOfRange",
+                        f"\\Lift sheet index {sheet_idx} out of range 1..{sheets}.",
+                        span=span,
+                    )
+            cov_id = self._surface_host_id(args[0], cov_rec)
+            return TypeRecord(
+                kind="TwoSidedCurve",
+                dim=1,
+                orientable=True,
+                closed=True,
+                simple=True,
+                sidedness="TwoSided",
+                ambient=cov_id,
+                host_surface=cov_id,
+                metadata={"cover_lift": True, "sheet_index": sheet_idx, "sheets": int(sheets)},
+            )
+
+        # CW Complex Cell Attachment & Quotient Spaces (Capability 1)
+        if name == "\\Attach":
+            if len(args) != 2:
+                raise TopoDrawError("E200", "ArityError", "\\Attach expects (base_space, cell_or_submanifold).", span=span)
+            b_rec = self._infer_expr(args[0], scope)
+            c_rec = self._infer_expr(args[1], scope)
+            # Case A: Attaching k meridian 2-disks inside a torus T^2 (chi = chi(T^2) + k)
+            if c_rec.metadata.get("submanifold_disk"):
+                b_surf = b_rec.as_surface_view()
+                if b_surf is None or not b_surf.orientable or b_surf.genus_or_crosscaps != 1:
+                    raise TopoDrawError("E200", "InvalidAttachBase", "\\Attach with \\MeridianDisk requires a torus host.", span=span)
+                k = int(c_rec.metadata.get("count", 1))
+                return TypeRecord(
+                    kind="CWComplex",
+                    dim=2,
+                    orientable=True,
+                    closed=False,
+                    euler_char=(b_surf.euler_char or 0) + k,
+                    ambient=b_rec.ambient or "R3",
+                    metadata={"attachment_type": "torus_meridian_disks", "disk_count": k},
+                )
+            # Case B: Attaching a 1-cell interval I = [0,1] to a tangent chain of k spheres (chi = (k+1) + 1 - 2 = k)
+            if is_subtype(c_rec.kind, "CurveManifold") and not c_rec.closed:
+                k = int(b_rec.metadata.get("components", 1))
+                base_chi = (k + 1) if b_rec.metadata.get("layout") == "tangent_chain" else (b_rec.euler_char or 2)
+                return TypeRecord(
+                    kind="CWComplex",
+                    dim=2,
+                    orientable=True,
+                    closed=False,
+                    euler_char=base_chi + 1 - 2,
+                    ambient=b_rec.ambient or "R3",
+                    metadata={"attachment_type": "sphere_chain_arc", "sphere_count": k},
+                )
+            # General CW cell attachment: chi(X cup_f e^n) = chi(X) + (-1)^n (or sum if disk/manifold)
+            return TypeRecord(
+                kind="CWComplex",
+                dim=max(b_rec.dim or 0, c_rec.dim or 0),
+                euler_char=(b_rec.euler_char or 0) + (c_rec.euler_char or 0),
+                ambient=b_rec.ambient or "R3",
+                metadata={"attachment_type": "generic"},
+            )
+
+        if name == "\\Quotient":
+            if len(args) not in (1, 2):
+                raise TopoDrawError("E200", "ArityError", "\\Quotient expects (space) or (space, collapsed_subspace).", span=span)
+            s_rec = self._infer_expr(args[0], scope)
+            sub_rec = self._infer_expr(args[1], scope) if len(args) == 2 else None
+            # Case A: Collapsing k disjoint meridian disks of X = T^2 cup k D^2 -> tangent ring of k spheres (chi = k)
+            if s_rec.metadata.get("attachment_type") == "torus_meridian_disks":
+                k = int(s_rec.metadata.get("disk_count", 4))
+                return TypeRecord(
+                    kind="CWComplex",
+                    dim=2,
+                    orientable=True,
+                    closed=False,
+                    euler_char=k,
+                    ambient=s_rec.ambient or "R3",
+                    metadata={"quotient_result": "tangent_sphere_ring", "sphere_count": k},
+                )
+            # Case B: Collapsing the connecting spine/base arcs of Z (k spheres + arc) -> wedge sum (V_k S^2) v S^1
+            if s_rec.metadata.get("attachment_type") == "sphere_chain_arc":
+                k = int(s_rec.metadata.get("sphere_count", 4))
+                return TypeRecord(
+                    kind="CWComplex",
+                    dim=2,
+                    orientable=True,
+                    closed=False,
+                    euler_char=k,
+                    ambient=s_rec.ambient or "R3",
+                    metadata={"quotient_result": "wedge_spheres_circle", "spheres": k, "circles": 1},
+                )
+            # General quotient chi(X / A) = chi(X) - chi(A) + 1
+            sub_chi = (sub_rec.euler_char or 0) if sub_rec is not None else 1
+            return TypeRecord(
+                kind="CWComplex",
+                dim=s_rec.dim or 2,
+                euler_char=(s_rec.euler_char or 0) - sub_chi + 1,
+                ambient=s_rec.ambient or "R3",
+                metadata={"quotient_result": "generic"},
+            )
+
         raise TopoDrawError("E200", "UnsupportedOperator", f"Operator '{name}' is not implemented in v1.0 type checker.", span=span)
 
     def _infer_unary(self, expr: UnaryExpr, scope: Dict[SymbolKey, TypeRecord]) -> TypeRecord:
@@ -1933,6 +2448,33 @@ class TypeChecker:
 
         if expr.op == "\\partial":
             m_rec = self._infer_expr(expr.operand, scope)
+            if is_subtype(m_rec.kind, "Manifold3D") or (is_subtype(m_rec.kind, "RealizedManifold") and m_rec.dim == 3):
+                b_surf = m_rec.as_boundary_surface_view()
+                if b_surf is None:
+                    raise TopoDrawError("E200", "InvalidBoundaryTarget", f"Cannot determine boundary surface of '{m_rec.kind}'.", span=expr.span)
+                host_id = self._surface_host_id(expr.operand, m_rec)
+                if is_subtype(m_rec.kind, "RealizedManifold"):
+                    return self._record(
+                        expr,
+                        TypeRecord(
+                            kind="EmbeddedManifold",
+                            dim=2,
+                            orientable=b_surf.orientable,
+                            closed=True,
+                            boundary_count=0,
+                            genus_or_crosscaps=b_surf.genus_or_crosscaps,
+                            euler_char=b_surf.euler_char,
+                            ambient=m_rec.ambient or "R3",
+                            map_kind="Embedding",
+                            metadata={
+                                "boundary_of": host_id,
+                                "topology": b_surf.metadata.get("topology"),
+                                "container": m_rec.metadata.get("container"),
+                                "layout": m_rec.metadata.get("layout", "standard"),
+                            },
+                        ),
+                    )
+                return self._record(expr, b_surf)
             surf = m_rec.as_surface_view()
             if surf is not None:
                 b = surf.boundary_count or 0
@@ -2046,6 +2588,7 @@ class TypeChecker:
                     ),
                 )
             comps = int(l_rec.metadata.get("components", 1)) + int(r_rec.metadata.get("components", 1))
+            same_g = l_rec.genus_or_crosscaps if l_rec.genus_or_crosscaps == r_rec.genus_or_crosscaps else None
             return self._record(
                 expr,
                 TypeRecord(
@@ -2054,8 +2597,40 @@ class TypeChecker:
                     orientable=bool(l_rec.orientable and r_rec.orientable),
                     closed=bool(l_rec.closed and r_rec.closed),
                     boundary_count=(l_rec.boundary_count or 0) + (r_rec.boundary_count or 0),
+                    genus_or_crosscaps=same_g,
                     euler_char=(l_rec.euler_char or 0) + (r_rec.euler_char or 0),
                     metadata={"components": comps},
+                ),
+            )
+
+        if expr.op == "\\vee":
+            if not (
+                is_subtype(l_rec.kind, "Manifold") or l_rec.kind == "CWComplex"
+                or is_subtype(l_rec.kind, "RealizedManifold")
+            ) or not (
+                is_subtype(r_rec.kind, "Manifold") or r_rec.kind == "CWComplex"
+                or is_subtype(r_rec.kind, "RealizedManifold")
+            ):
+                raise TopoDrawError(
+                    "E205",
+                    "InvalidWedgeOperand",
+                    "Wedge sum '\\vee' requires pointed manifolds or CW complexes.",
+                    span=expr.span,
+                )
+
+            ls, lc, lt = self._wedge_summand_counts(l_rec)
+            rs, rc, rt = self._wedge_summand_counts(r_rec)
+            chi = (l_rec.euler_char or 0) + (r_rec.euler_char or 0) - 1
+            return self._record(
+                expr,
+                TypeRecord(
+                    kind="CWComplex",
+                    dim=max(l_rec.dim or 0, r_rec.dim or 0),
+                    orientable=True,
+                    closed=False,
+                    euler_char=chi,
+                    ambient="R3",
+                    metadata={"wedge": True, "spheres": ls + rs, "circles": lc + rc, "tori": lt + rt},
                 ),
             )
 
@@ -2081,12 +2656,63 @@ class TypeChecker:
                         euler_char=chi,
                     ),
                 )
+            if d == 3:
+                is_s1_l = is_subtype(l_rec.kind, "CurveManifold") and l_rec.closed and int(l_rec.metadata.get("components", 1)) == 1
+                is_d2_r = is_subtype(r_rec.kind, "Surface") and r_rec.orientable and r_rec.genus_or_crosscaps == 0 and r_rec.boundary_count == 1
+                is_d2_l = is_subtype(l_rec.kind, "Surface") and l_rec.orientable and l_rec.genus_or_crosscaps == 0 and l_rec.boundary_count == 1
+                is_s1_r = is_subtype(r_rec.kind, "CurveManifold") and r_rec.closed and int(r_rec.metadata.get("components", 1)) == 1
+                if (is_s1_l and is_d2_r) or (is_d2_l and is_s1_r):
+                    return self._record(
+                        expr,
+                        TypeRecord(
+                            kind="Manifold3D",
+                            dim=3,
+                            orientable=True,
+                            closed=False,
+                            boundary_count=1,
+                            genus_or_crosscaps=1,
+                            euler_char=0,
+                            metadata={"topology": "solid_torus"},
+                        ),
+                    )
+                return self._record(
+                    expr,
+                    TypeRecord(
+                        kind="Manifold3D",
+                        dim=3,
+                        orientable=bool(l_rec.orientable and r_rec.orientable),
+                        closed=bool(l_rec.closed and r_rec.closed),
+                        euler_char=(l_rec.euler_char or 0) * (r_rec.euler_char or 0),
+                        metadata={"topology": "product3"},
+                    ),
+                )
             return self._record(expr, TypeRecord(kind="Manifold", dim=d, orientable=bool(l_rec.orientable and r_rec.orientable)))
 
         if expr.op == "\\setminus":
-            if l_rec.kind != "AmbientSpace" or l_rec.dim != 3:
-                raise TopoDrawError("E204", "InvalidComplementAmbient", "Complement LHS must be a 3D AmbientSpace (e.g. \\mathbb{R}^3).", span=expr.span)
-            if not (is_subtype(r_rec.kind, "RealizedManifold") or is_subtype(r_rec.kind, "SpatialGraph")) or r_rec.ambient != l_rec.ambient:
+            lhs_is_ambient = (l_rec.kind == "AmbientSpace" and l_rec.dim == 3)
+            lhs_is_container = (
+                is_subtype(l_rec.kind, "Manifold3D")
+                or (is_subtype(l_rec.kind, "RealizedManifold") and l_rec.dim == 3)
+            )
+            if not (lhs_is_ambient or lhs_is_container):
+                raise TopoDrawError(
+                    "E204",
+                    "InvalidComplementAmbient",
+                    "Complement LHS must be a 3D AmbientSpace (\\mathbb{R}^3 / \\mathbb{S}^3) or 3D container manifold (e.g. \\mathbb{B}^3).",
+                    span=expr.span,
+                )
+            if not (is_subtype(r_rec.kind, "RealizedManifold") or is_subtype(r_rec.kind, "SpatialGraph")):
+                raise TopoDrawError(
+                    code="E204",
+                    name="ComplementOfAbstractManifold",
+                    message=(
+                        f"Cannot take complement '{l_rec.ambient or l_rec.kind} \\setminus X' for '{r_rec.kind}' "
+                        f"with ambient={r_rec.ambient!r}."
+                    ),
+                    hint="Specify an explicit \\Embed or \\Immerse before taking the complement.",
+                    span=expr.span,
+                )
+            if lhs_is_ambient and r_rec.ambient != l_rec.ambient:
                 raise TopoDrawError(
                     code="E204",
                     name="ComplementOfAbstractManifold",
@@ -2094,9 +2720,10 @@ class TypeChecker:
                         f"Cannot take complement '{l_rec.ambient} \\setminus X' for '{r_rec.kind}' "
                         f"with ambient={r_rec.ambient!r}."
                     ),
-                    hint="Specify an explicit \\Embed or \\Immerse into \\mathbb{R}^3 before taking the complement.",
+                    hint="Specify an explicit \\Embed or \\Immerse into the matching ambient space before taking the complement.",
                     span=expr.span,
                 )
+            container_key = None if lhs_is_ambient else self._surface_host_id(expr.left, l_rec)
             return self._record(
                 expr,
                 TypeRecord(
@@ -2104,8 +2731,15 @@ class TypeChecker:
                     dim=3,
                     orientable=True,
                     closed=False,
-                    ambient=l_rec.ambient,
-                    metadata={"obstacle_model": r_rec.immersion_model or "embedded"},
+                    ambient=l_rec.ambient or "R3",
+                    metadata={
+                        "obstacle_model": r_rec.immersion_model or r_rec.metadata.get("topology") or "embedded",
+                        "obstacle_kind": r_rec.kind,
+                        "obstacle_canonical": r_rec.metadata.get("canonical") or r_rec.immersion_model or r_rec.metadata.get("topology") or "embedded",
+                        "obstacle_components": int(r_rec.metadata.get("components", 1)),
+                        "obstacle_split": bool(r_rec.metadata.get("split", False)),
+                        "container": container_key,
+                    },
                 ),
             )
 

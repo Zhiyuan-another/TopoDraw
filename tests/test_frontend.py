@@ -218,7 +218,25 @@ class TestBenchmarks(unittest.TestCase):
 
         skels = {e.skeleton_dim for e in ir.entities.values() if e.kind == "SubSkeleton"}
         self.assertEqual(skels, {0, 1, 2})
-        self.assertEqual([p.style_preset for p in ir.figures[0].panels], ["modern_shaded", "hatcher_bw"])
+        self.assertEqual(ir.figures[0].style_preset, "modern_shaded")
+        self.assertEqual([p.style_preset for p in ir.figures[0].panels], [None, None])
+
+        # Verify explicit per-panel style override remains supported when manually requested
+        override_src = r"""
+        \begin{topofigure}[layout=1x2]
+          \begin{topodraw}
+            M \coloneqq \Embed[layout=standard](\mathbb{T}^2, \mathbb{R}^3)
+          \end{topodraw}
+          \begin{panel}[title={A}, style=modern_shaded]
+            \Render(M)
+          \end{panel}
+          \begin{panel}[title={B}, style=hatcher_bw]
+            \Render(M)
+          \end{panel}
+        \end{topofigure}
+        """
+        _, _, ir_ov = compile_source(override_src)
+        self.assertEqual([p.style_preset for p in ir_ov.figures[0].panels], ["modern_shaded", "hatcher_bw"])
 
     def test_case7_prime_knots(self) -> None:
         src = (EXAMPLES / "case7_prime_knots.tex").read_text(encoding="utf-8")
@@ -303,12 +321,233 @@ class TestBenchmarks(unittest.TestCase):
         self.assertEqual(knots["granny_knot"].invariants["writhe"], 6)
         self.assertEqual(knots["granny_knot"].invariants["determinant"], 9)
 
+    def test_case11_link_complement_retracts(self) -> None:
+        src = (EXAMPLES / "case11_link_complement_retracts.tex").read_text(encoding="utf-8")
+        _, check, ir = compile_source(src)
+
+        self.assertEqual(check.symbols[SymbolKey("L", "text:un")].kind, "Link")
+        self.assertEqual(check.symbols[SymbolKey("L", "text:lk")].kind, "Link")
+        self.assertEqual(check.symbols[SymbolKey("U", "text:un")].kind, "Open3Manifold")
+        self.assertEqual(check.symbols[SymbolKey("U", "text:lk")].kind, "Open3Manifold")
+
+        r_un = check.symbols[SymbolKey("R", "text:un")]
+        self.assertEqual(r_un.kind, "CWComplex")
+        self.assertEqual(r_un.euler_char, 1)
+        self.assertEqual(r_un.metadata["retract_kind"], "unlink_complement")
+        self.assertEqual((r_un.metadata["spheres"], r_un.metadata["circles"], r_un.metadata["tori"]), (2, 2, 0))
+        self.assertEqual(r_un.metadata["fundamental_group"], "Z * Z")
+
+        r_lk = check.symbols[SymbolKey("R", "text:lk")]
+        self.assertEqual(r_lk.kind, "CWComplex")
+        self.assertEqual(r_lk.euler_char, 1)
+        self.assertEqual(r_lk.metadata["retract_kind"], "hopf_complement")
+        self.assertEqual((r_lk.metadata["spheres"], r_lk.metadata["circles"], r_lk.metadata["tori"]), (1, 0, 1))
+        self.assertEqual(r_lk.metadata["fundamental_group"], "Z x Z")
+
+        # Verify TIR captures both 1D links, complements, deformation retracts, and component labels
+        cws = [e for e in ir.entities.values() if e.kind == "CWComplex" and e.cw_kind == "deformation_retract"]
+        self.assertEqual({cw.params.get("retract_kind") for cw in cws}, {"unlink_complement", "hopf_complement"})
+        self.assertEqual(len(ir.figures[0].panels), 2)
+        for panel in ir.figures[0].panels:
+            link_item = next(it for it in panel.items if ir.entities[it.entity].kind == "KnotLink")
+            self.assertEqual(link_item.component_labels, {1: "$A$", 2: "$B$"})
+
+        # Static homotopy verification catches mismatched retract target with E213
+        bad_retract_src = r"""
+        \begin{topodraw}
+          L &\coloneqq \Embed[link=hopf](\mathbb{S}^1 \sqcup \mathbb{S}^1, \mathbb{R}^3) \\
+          U &\coloneqq \mathbb{R}^3 \setminus L \\
+          R &\coloneqq \DeformationRetract(U, \mathbb{S}^1 \vee \mathbb{S}^1 \vee \mathbb{S}^2 \vee \mathbb{S}^2)
+        \end{topodraw}
+        """
+        with self.assertRaises(TopoDrawError) as ctx:
+            compile_source(bad_retract_src)
+        self.assertEqual(ctx.exception.code, "E213")
+
+        # General 3-component unlink and standalone S^2 v T^2 wedge sum
+        gen_src = r"""
+        \begin{topodraw}
+          L_3 &\coloneqq \Embed[link=unlink](\mathbb{S}^1 \sqcup \mathbb{S}^1 \sqcup \mathbb{S}^1, \mathbb{R}^3) \\
+          U_3 &\coloneqq \mathbb{R}^3 \setminus L_3 \\
+          R_3 &\coloneqq \DeformationRetract(U_3) \\
+          W &\coloneqq \mathbb{S}^2 \vee \mathbb{T}^2
+        \end{topodraw}
+        """
+        _, g_check, _ = compile_source(gen_src)
+        self.assertEqual(g_check.symbols[SymbolKey("R", "3")].euler_char, 1)
+        self.assertEqual(g_check.symbols[SymbolKey("R", "3")].metadata["spheres"], 3)
+        self.assertEqual(g_check.symbols[SymbolKey("R", "3")].metadata["circles"], 3)
+        self.assertEqual(g_check.symbols[SymbolKey("W")].euler_char, 1)
+        self.assertEqual(g_check.symbols[SymbolKey("W")].metadata["tori"], 1)
+
+    def test_solid_torus_in_ball_3d_nesting(self) -> None:
+        src = r"""
+        \begin{topodraw}
+          B &\coloneqq \Embed(\mathbb{B}^3, \mathbb{R}^3) \\
+          S &\coloneqq \partial B \\
+          e &\coloneqq \Equator(S) \\
+          V &\coloneqq \Embed[layout=heegaard](\mathbb{S}^1 \times \mathbb{D}^2, B) \\
+          T &\coloneqq \partial V \\
+          \mu &\coloneqq \Meridian[count=2](T, 1) \\
+          \gamma_{\text{core}} &\coloneqq \Core(V) \\
+          U &\coloneqq B \setminus V \\
+          \gamma_{\text{link}} &\coloneqq \Spine(U) \\
+          &\Render[role=shell, tag=outer_shell](S) \\
+          &\Render[role=auxiliary, tag=equator](e) \\
+          &\Render[role=shell, tag=inner_shell](T) \\
+          &\Render[role=auxiliary, tag=meridian](\mu) \\
+          &\Render[role=emphasis, tag=comp_1](\gamma_{\text{core}}) \\
+          &\Render[role=emphasis, tag=comp_2](\gamma_{\text{link}})
+        \end{topodraw}
+        """
+        _, check, ir = compile_source(src)
+
+        self.assertEqual(check.symbols[SymbolKey("B")].kind, "EmbeddedManifold")
+        self.assertEqual(check.symbols[SymbolKey("B")].dim, 3)
+        self.assertEqual(check.symbols[SymbolKey("S")].kind, "EmbeddedManifold")
+        self.assertEqual(check.symbols[SymbolKey("S")].genus_or_crosscaps, 0)
+        self.assertEqual(check.symbols[SymbolKey("V")].kind, "EmbeddedManifold")
+        self.assertEqual(check.symbols[SymbolKey("V")].dim, 3)
+        self.assertEqual(check.symbols[SymbolKey("T")].genus_or_crosscaps, 1)
+        self.assertEqual(check.symbols[SymbolKey("e")].kind, "TwoSidedCurve")
+        self.assertEqual(check.symbols[SymbolKey("\\mu")].kind, "TwoSidedCurve")
+        self.assertEqual(check.symbols[SymbolKey("\\gamma", "text:core")].kind, "SpatialGraph")
+        self.assertEqual(check.symbols[SymbolKey("\\gamma", "text:link")].kind, "SpatialGraph")
+
+        # Verify TIR captures zero-3D nested container relations, equator, dual meridians, and coupled spines
+        man3s = [e for e in ir.entities.values() if e.kind == "Manifold3D"]
+        self.assertEqual({m.topology for m in man3s}, {"ball3", "solid_torus"})
+        reals = [e for e in ir.entities.values() if e.kind == "Realization"]
+        self.assertTrue(any(r.spatial_relation == "nested" and r.container is not None for r in reals))
+        self.assertTrue(any(r.spatial_relation == "boundary_of" for r in reals))
+        curves = [e for e in ir.entities.values() if e.kind == "CurveOnSurface"]
+        self.assertTrue(any(c.curve_kind == "equator" for c in curves))
+        self.assertTrue(any(c.curve_kind == "meridian" and c.multiplicity == 2 for c in curves))
+        sgraphs = [e for e in ir.entities.values() if e.kind == "SpatialGraph"]
+        formats = {g.spatial_encoding.get("format") for g in sgraphs}
+        self.assertEqual(formats, {"SolidTorusCore", "SolidTorusComplementDual"})
+
+    def test_meridian_disks_and_tangent_spheres_frontend(self) -> None:
+        src = r"""
+        \begin{topodraw}
+          T &\coloneqq \Embed[layout=standard](\mathbb{T}^2, \mathbb{R}^3) \\
+          D &\coloneqq \MeridianDisk[count=4](T, 1) \\
+          S_4 &\coloneqq \mathbb{S}^2 \sqcup \mathbb{S}^2 \sqcup \mathbb{S}^2 \sqcup \mathbb{S}^2 \\
+          Y &\coloneqq \Embed[layout=tangent_ring](S_4, \mathbb{R}^3) \\
+          e_Y &\coloneqq \Equator(Y)
+        \end{topodraw}
+        """
+        _, check, ir = compile_source(src)
+        self.assertEqual(check.symbols[SymbolKey("D")].kind, "Submanifold")
+        self.assertEqual(check.symbols[SymbolKey("D")].dim, 2)
+        self.assertEqual(check.symbols[SymbolKey("Y")].kind, "EmbeddedManifold")
+        self.assertEqual(check.symbols[SymbolKey("e", "Y")].kind, "TwoSidedCurve")
+
+        disks = [e for e in ir.entities.values() if e.kind == "SubmanifoldDisk"]
+        self.assertEqual(len(disks), 1)
+        self.assertEqual(disks[0].multiplicity, 4)
+        reals = [e for e in ir.entities.values() if e.kind == "Realization" and e.spatial_relation == "tangent_ring"]
+        self.assertEqual(len(reals), 1)
+        self.assertEqual(reals[0].template_params.get("components"), 4)
+
+    def test_case12_cyclic_covering(self) -> None:
+        src = (EXAMPLES / "case12_cyclic_covering.tex").read_text(encoding="utf-8")
+        _, check, ir = compile_source(src)
+
+        s_rec = check.symbols[SymbolKey("S")]
+        self.assertEqual(s_rec.kind, "OrientableSurface")
+        self.assertEqual(s_rec.genus_or_crosscaps, 3)
+        self.assertEqual(s_rec.euler_char, -4)
+
+        cov_rec = check.symbols[SymbolKey("\\widetilde{S}")]
+        self.assertEqual(cov_rec.kind, "OrientableSurface")
+        self.assertEqual(cov_rec.genus_or_crosscaps, 11)
+        self.assertEqual(cov_rec.euler_char, -20)
+        self.assertEqual(cov_rec.metadata["sheets"], 5)
+        self.assertEqual(cov_rec.metadata["arm_handles"], 2)
+
+        for k in range(1, 6):
+            ck = check.symbols[SymbolKey("C", str(k))]
+            self.assertEqual(ck.kind, "TwoSidedCurve")
+            self.assertEqual(ck.metadata.get("sheet_index"), k)
+
+        # Verify TIR captures SymmetricCoveringSurface, 5 cover_lift curves, frameless layout & vertical arrow
+        surfs = [e for e in ir.entities.values() if e.kind == "Surface"]
+        cov_surf = next(s for s in surfs if s.repr_format == "SymmetricCoveringSurface")
+        self.assertEqual(cov_surf.invariants.genus_or_crosscaps, 11)
+        self.assertEqual(cov_surf.invariants.euler_char, -20)
+        lifts = [e for e in ir.entities.values() if e.kind == "CurveOnSurface" and e.curve_kind == "cover_lift"]
+        self.assertEqual(len(lifts), 5)
+
+        fig = ir.figures[0]
+        self.assertFalse(fig.show_frames)
+        self.assertEqual(len(fig.arrows), 1)
+        self.assertEqual((fig.arrows[0].src_panel, fig.arrows[0].dst_panel), (0, 1))
+        self.assertEqual(fig.arrows[0].label_latex, "$p$")
+
+        # General Riemann-Hurwitz test: 3-sheeted cyclic cover of Sigma_2 -> g = 1 + 3*(2-1) = 4, chi = -6
+        gen_src = r"""
+        \begin{topodraw}
+          B \coloneqq \Sigma_2 \\
+          \alpha \coloneqq \Meridian(B, 2) \\
+          \widetilde{B} \coloneqq \Cover[sheets=3](B, \alpha) \\
+          \alpha_1 \coloneqq \Lift(\widetilde{B}, \alpha, 1)
+        \end{topodraw}
+        """
+        _, gen_check, _ = compile_source(gen_src)
+        self.assertEqual(gen_check.symbols[SymbolKey("\\widetilde{B}")].genus_or_crosscaps, 4)
+        self.assertEqual(gen_check.symbols[SymbolKey("\\widetilde{B}")].euler_char, -6)
+
+    def test_case13_cw_homotopy_sequence(self) -> None:
+        src = (EXAMPLES / "case13_cw_homotopy_sequence.tex").read_text(encoding="utf-8")
+        _, check, ir = compile_source(src)
+
+        # All four homotopy-equivalent CW complexes share Euler characteristic chi = 4
+        for sym in ("X", "Y", "Z", "W"):
+            rec = check.symbols[SymbolKey(sym)]
+            self.assertEqual(rec.kind, "CWComplex", f"{sym} should be CWComplex")
+            self.assertEqual(rec.euler_char, 4, f"chi({sym}) must equal 4")
+
+        w_rec = check.symbols[SymbolKey("W")]
+        self.assertEqual(w_rec.metadata.get("spheres"), 4)
+        self.assertEqual(w_rec.metadata.get("circles"), 1)
+
+        fig = ir.figures[0]
+        self.assertFalse(fig.show_frames)
+        self.assertEqual([p.caption_latex for p in fig.panels], ["$X$", "$Y$", "$Z$", "$W$"])
+        self.assertEqual([(a.src_panel, a.dst_panel) for a in fig.arrows], [(0, 1), (2, 1), (2, 3)])
+
+        panel_cws = [ir.entities[p.items[0].entity] for p in fig.panels]
+        self.assertEqual(len(panel_cws), 4)
+        self.assertEqual({cw.cw_kind for cw in panel_cws}, {"cell_attachment", "quotient", "wedge"})
+        self.assertTrue(all(cw.euler_char == 4 for cw in panel_cws))
+
+        # General CW wedge sum & quotient Euler characteristic check
+        gen_cw = r"""
+        \begin{topodraw}
+          A : \CWComplex \coloneqq \mathbb{S}^2 \vee \mathbb{S}^1 \vee \mathbb{S}^1 \\
+          S_3 \coloneqq \mathbb{S}^2 \sqcup \mathbb{S}^2 \sqcup \mathbb{S}^2 \\
+          C_3 \coloneqq \Embed[layout=tangent_chain](S_3, \mathbb{R}^3) \\
+          Z_3 \coloneqq \Attach(C_3, \mathbb{I}) \\
+          W_3 \coloneqq \Quotient(Z_3)
+        \end{topodraw}
+        """
+        _, cw_check, _ = compile_source(gen_cw)
+        self.assertEqual(cw_check.symbols[SymbolKey("A")].euler_char, 0)
+        self.assertEqual(cw_check.symbols[SymbolKey("A")].metadata["spheres"], 1)
+        self.assertEqual(cw_check.symbols[SymbolKey("A")].metadata["circles"], 2)
+        self.assertEqual(cw_check.symbols[SymbolKey("Z", "3")].euler_char, 3)
+        self.assertEqual(cw_check.symbols[SymbolKey("W", "3")].euler_char, 3)
+        self.assertEqual(cw_check.symbols[SymbolKey("W", "3")].metadata["spheres"], 3)
+        self.assertEqual(cw_check.symbols[SymbolKey("W", "3")].metadata["circles"], 1)
+
 
 class TestStylesheets(unittest.TestCase):
     def test_parse_all_styles(self) -> None:
         for path in [
             STYLES / "hatcher_bw.style",
             STYLES / "modern_shaded.style",
+            STYLES / "immersion_xray.style",
             EXAMPLES / "styles" / "torus_geodesic.style",
             EXAMPLES / "styles" / "immersion_xray.style",
             EXAMPLES / "styles" / "knot_tube.style",
@@ -483,6 +722,25 @@ class TestStaticErrors(unittest.TestCase):
             r"\begin{topodraw}[color=blue] S \coloneqq \Sigma_{2,1} \end{topodraw}",
         )
 
+    def test_e200_invalid_covering_base_genus(self) -> None:
+        self._assert_error(
+            "E200",
+            r"\begin{topodraw} \widetilde{T} \coloneqq \Cover[sheets=3](\mathbb{T}^2) \end{topodraw}",
+        )
+
+    def test_e206_lift_sheet_index_out_of_range(self) -> None:
+        self._assert_error(
+            "E206",
+            r"""
+            \begin{topodraw}
+              S \coloneqq \Sigma_3 \\
+              C \coloneqq \Meridian(S, 3) \\
+              \widetilde{S} \coloneqq \Cover[sheets=3](S, C) \\
+              C_4 \coloneqq \Lift(\widetilde{S}, C, 4)
+            \end{topodraw}
+            """,
+        )
+
 
 class TestTopologyFeatures(unittest.TestCase):
     def test_polygons_and_connected_sums(self) -> None:
@@ -513,6 +771,67 @@ class TestTopologyFeatures(unittest.TestCase):
         self.assertEqual(res.symbols[SymbolKey("X")].euler_char, -1)
         self.assertEqual(res.symbols[SymbolKey("X")].genus_or_crosscaps, 3)
         self.assertEqual(res.symbols[SymbolKey("\\gamma", None, 1)].kind, "TwoSidedCurve")
+
+    def test_sigma_multi_boundary_and_high_genus_pants_decomposition(self) -> None:
+        cases = [
+            (0, 3), (0, 4), (0, 6),
+            (1, 3), (1, 5),
+            (2, 3), (2, 4),
+            (3, 3), (3, 5),
+            (6, 3), (10, 4), (20, 3),
+        ]
+        for g, b in cases:
+            with self.subTest(g=g, b=b):
+                src = f"\\begin{{topodraw}}\nS \\coloneqq \\Sigma_{{{g},{b}}}\n\\end{{topodraw}}"
+                _, check, ir = compile_source(src)
+                s_rec = check.symbols[SymbolKey("S")]
+                self.assertEqual(s_rec.genus_or_crosscaps, g)
+                self.assertEqual(s_rec.boundary_count, b)
+                self.assertEqual(s_rec.euler_char, 2 - 2 * g - b)
+
+                surf = next(e for e in ir.entities.values() if e.kind == "Surface")
+                pdg = surf.repr_data
+                num_pants = 2 * g - 2 + b
+                self.assertEqual(len(pdg.pants), num_pants)
+                self.assertEqual(len(pdg.seams), 3 * g - 3 + b)
+                self.assertEqual(len(pdg.open_boundaries), b)
+
+                # Verify every cuff slot (pant_id, slot) is used strictly once and the graph is connected
+                slots_used = []
+                adj = {p.pant_id: set() for p in pdg.pants}
+                for sm in pdg.seams:
+                    slots_used.append(sm.cuff_a)
+                    slots_used.append(sm.cuff_b)
+                    adj[sm.cuff_a[0]].add(sm.cuff_b[0])
+                    adj[sm.cuff_b[0]].add(sm.cuff_a[0])
+                for ob in pdg.open_boundaries:
+                    slots_used.append((ob.pant_id, ob.cuff_slot))
+                self.assertEqual(len(slots_used), 3 * num_pants)
+                self.assertEqual(len(set(slots_used)), 3 * num_pants)
+
+                seen = set()
+                stack = [0]
+                while stack:
+                    cur = stack.pop()
+                    if cur not in seen:
+                        seen.add(cur)
+                        stack.extend(adj[cur] - seen)
+                self.assertEqual(len(seen), num_pants)
+
+        # Functional alias \Sigma(g, b) / \Sigma(g), \Pants, and multi-puncture surgery
+        alias_src = r"""
+        \begin{topodraw}
+          A \coloneqq \Sigma(10, 3) \\
+          B \coloneqq \Sigma(8) \\
+          P \coloneqq \Pants \\
+          Q \coloneqq \Puncture(\Sigma_{2,1}, 3)
+        \end{topodraw}
+        """
+        _, a_check, _ = compile_source(alias_src)
+        self.assertEqual((a_check.symbols[SymbolKey("A")].genus_or_crosscaps, a_check.symbols[SymbolKey("A")].boundary_count), (10, 3))
+        self.assertEqual((a_check.symbols[SymbolKey("B")].genus_or_crosscaps, a_check.symbols[SymbolKey("B")].boundary_count), (8, 0))
+        self.assertEqual((a_check.symbols[SymbolKey("P")].genus_or_crosscaps, a_check.symbols[SymbolKey("P")].boundary_count), (0, 3))
+        self.assertEqual((a_check.symbols[SymbolKey("Q")].genus_or_crosscaps, a_check.symbols[SymbolKey("Q")].boundary_count), (2, 4))
 
 
 if __name__ == "__main__":

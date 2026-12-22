@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .errors import TopoDrawError
 from .lowering import compile_source
 from .renderer import export_svg, export_tikz, render_ir_figure
+from .style_engine import BUILTIN_STYLE_PRESETS, DEFAULT_STYLE_PRESET, STYLE_PRESET_META
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _EXAMPLES_DIR = _REPO_ROOT / "examples"
@@ -86,10 +87,11 @@ _STUDIO_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="controls">
       <select id="exampleSelect" title="加载内置示例"></select>
-      <select id="styleSelect" title="风格切换（不改源码）">
-        <option value="">跟随源码默认风格</option>
-        <option value="hatcher_bw">强制：Hatcher 黑白线稿 (hatcher_bw)</option>
-        <option value="modern_shaded">强制：现代立体明暗 (modern_shaded)</option>
+      <select id="styleSelect" title="全局风格自由切换（不改源码）">
+        <option value="">全局默认：现代立体明暗 (modern_shaded)</option>
+        <option value="modern_shaded">现代立体明暗 (modern_shaded)</option>
+        <option value="immersion_xray">X-Ray 玻璃透视 (immersion_xray)</option>
+        <option value="hatcher_bw">Hatcher 黑白线稿 (hatcher_bw)</option>
       </select>
       <button id="renderBtn" class="primary">渲染出图</button>
       <button id="downloadSvgBtn">下载 SVG</button>

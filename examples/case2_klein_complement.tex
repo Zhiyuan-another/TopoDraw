@@ -1,4 +1,4 @@
-\begin{topofigure}[layout=1x3, style=hatcher_bw]
+\begin{topofigure}[layout=1x3]
   \begin{topodraw}
     % 1. Abstract Klein bottle via fundamental polygon (orientable=false, closed=true, chi=0)
     K &\coloneqq \Polygon\langle a, b, a, b^{-1} \rangle \\
@@ -13,20 +13,20 @@
     G_{\text{flat}} &\coloneqq \MinimalCrossing(\PlanarDiagram(G))
   \end{topodraw}
 
-  \begin{panel}[title={Immersion $K \looparrowright \mathbb{R}^3$}]
+  \begin{panel}[title={Figure-8 Immersion $K \looparrowright \mathbb{R}^3$}]
     &\Render[role=primary](K_{\text{imm}}) \\
     &\Render[role=emphasis, tag=self_int](\Gamma) \\
     &\Annotate(\Gamma, \text{$\Gamma$})
   \end{panel}
 
-  \begin{panel}[title={Complement Spine $G \subset \mathbb{R}^3 \setminus K$}]
+  \begin{panel}[title={Complement Spine $G = C_{\text{in}} \sqcup C_{\text{ext}}$}]
     &\Render[role=context](K_{\text{imm}}) \\
-    &\Render[role=primary](G) \\
+    &\Render[role=primary, tag=complement_spine](G) \\
     &\Focus(G) \\
     &\Annotate(G, \text{$G$})
   \end{panel}
 
-  \begin{panel}[title={Minimal Planar Diagram $G_{\text{flat}}$}]
+  \begin{panel}[title={Minimal Diagram $G_{\text{flat}} \cong 4_1^2$}]
     &\Render[role=primary](G_{\text{flat}}) \\
     &\Annotate(G_{\text{flat}}, \text{$G_{\text{flat}}$})
   \end{panel}

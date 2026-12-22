@@ -33,18 +33,22 @@ from .ir import (
     DehnThurstonCoord,
     HalfEdge,
     IRBraid,
+    IRCWComplex,
     IRComplement3D,
     IRCurveManifold,
     IRCurveOnSurface,
     IRFigure,
     IRKnotLink,
+    IRManifold3D,
     IRPanel,
+    IRPanelArrow,
     IRPanelItem,
     IRPlanarDiagram,
     IRProgram,
     IRRealization,
     IRSpatialGraph,
     IRSubSkeleton,
+    IRSubmanifoldDisk,
     IRSurface,
     IRTriangulation,
     LatticeQuotient,
@@ -58,6 +62,7 @@ from .ir import (
     SurfaceInvariants,
 )
 from .parser import parse_topodraw
+from .style_engine import DEFAULT_STYLE_PRESET
 from .typesys import (
     BraidAnalysis,
     CheckResult,
@@ -72,7 +77,7 @@ from .typesys import (
 
 
 def _build_sigma_pants(g: int, b: int) -> PantsDecompositionGraph:
-    """Build canonical linear PantsDecompositionGraph for orientable Sigma_{g,b}."""
+    """Build canonical connected PantsDecompositionGraph for orientable Sigma_{g,b}."""
     chi = 2 - 2 * g - b
     if chi >= 0:
         if g == 0 and b == 0:
@@ -94,18 +99,11 @@ def _build_sigma_pants(g: int, b: int) -> PantsDecompositionGraph:
         pants.append(PantNode(pant_id=p_idx, cuffs=(cuff_counter, cuff_counter + 1, cuff_counter + 2)))
         cuff_counter += 3
 
-    # Canonical handle-chain gluing:
-    # For each handle i (1..g), pair cuffs to form a meridian loop seam; chain remaining cuffs linearly.
+    # Build spanning tree FIRST (num_pants - 1 seams) so every pant stays connected
+    # and the remaining 3*num_pants - 2*(num_pants - 1) = num_pants + 2 = 2*g + b slots
+    # ALWAYS accommodate all b open boundary cuffs plus 2*g handle-closing slots!
     seam_id = 1
-    free_slots: List[Tuple[int, int]] = [(p, slot) for p in range(num_pants) for slot in (0, 1, 2)]
-
-    # Reserve b open boundary cuffs on the final pants
-    for bi in range(1, b + 1):
-        p_id, slot = free_slots.pop()
-        open_b.append(OpenBoundaryRef(boundary_index=bi, pant_id=p_id, cuff_slot=slot))
-
-    # Connect pants into a single connected chain first (spanning tree: num_pants - 1 seams)
-    used: set[Tuple[int, int]] = {(ob.pant_id, ob.cuff_slot) for ob in open_b}
+    used: set[Tuple[int, int]] = set()
 
     def take_slot(pant_id: int) -> Tuple[int, int]:
         for s in (0, 1, 2):
@@ -120,8 +118,15 @@ def _build_sigma_pants(g: int, b: int) -> PantsDecompositionGraph:
         seams.append(SeamEdge(seam_id=seam_id, cuff_a=a, cuff_b=c, orientation_reversing=True))
         seam_id += 1
 
-    # Pair remaining slots (g handle-closing meridian seams)
+    # Remaining free slots: exactly 2*g + b (for num_pants == 1, all 3 slots are free)
     remaining = [(p, s) for p in range(num_pants) for s in (0, 1, 2) if (p, s) not in used]
+
+    # Reserve b open boundary cuffs from the end of the pant chain
+    for bi in range(1, b + 1):
+        p_id, slot = remaining.pop()
+        open_b.append(OpenBoundaryRef(boundary_index=bi, pant_id=p_id, cuff_slot=slot))
+
+    # Pair the remaining 2*g free slots into g handle-closing meridian seams
     for idx in range(0, len(remaining), 2):
         seams.append(
             SeamEdge(
@@ -457,28 +462,62 @@ class IRLowering:
                 figures.append(
                     IRFigure(
                         layout="1x1",
-                        style_preset=str(unit.options.get("style", "hatcher_bw")),
+                        style_preset=str(unit.options.get("style", DEFAULT_STYLE_PRESET)),
                         style_override_path=unit.options.get("stylesheet"),
                         panels=[panel],
                     )
                 )
             elif isinstance(unit, TopofigureBlock):
                 fig_map = dict(self.sym_to_ent)
+                raw_arrows: List[Tuple[Expr, Expr, Optional[str]]] = []
                 for shared in unit.shared_blocks:
-                    self._lower_stmts_as_panel(shared.statements, fig_map, commit=True)
+                    self._lower_stmts_as_panel(shared.statements, fig_map, commit=True, arrow_sink=raw_arrows)
                     fig_map.update(self.sym_to_ent)
                 panels: List[IRPanel] = []
-                for p_blk in unit.panels:
-                    panel = self._lower_stmts_as_panel(p_blk.statements, dict(fig_map), commit=False)
+                ent_to_panel: Dict[str, int] = {}
+                for p_idx, p_blk in enumerate(unit.panels):
+                    panel = self._lower_stmts_as_panel(p_blk.statements, dict(fig_map), commit=False, arrow_sink=raw_arrows)
                     panel.title_latex = p_blk.options.get("title")
+                    panel.caption_latex = p_blk.options.get("caption")
                     panel.style_preset = p_blk.options.get("style")
+                    for it in panel.items:
+                        ent_to_panel.setdefault(it.entity, p_idx)
                     panels.append(panel)
+
+                def _resolve_panel_endpoint(ep: Expr) -> Optional[int]:
+                    if isinstance(ep, NumberExpr) and isinstance(ep.value, int):
+                        idx0 = ep.value - 1
+                        return idx0 if 0 <= idx0 < len(panels) else None
+                    k = self._try_key(ep)
+                    if k is not None and k in fig_map:
+                        eid = fig_map[k]
+                        if eid in ent_to_panel:
+                            return ent_to_panel[eid]
+                    return None
+
+                arrows: List[IRPanelArrow] = []
+                for src_e, dst_e, lbl_a in raw_arrows:
+                    si = _resolve_panel_endpoint(src_e)
+                    di = _resolve_panel_endpoint(dst_e)
+                    if si is not None and di is not None and si != di:
+                        arrows.append(IRPanelArrow(src_panel=si, dst_panel=di, label_latex=lbl_a))
+
+                frame_opt = str(unit.options.get("frame", "")).strip().lower()
+                if frame_opt in {"none", "false", "0", "off"}:
+                    show_frames = False
+                elif frame_opt in {"box", "true", "1", "on"}:
+                    show_frames = True
+                else:
+                    show_frames = (len(arrows) == 0)
+
                 figures.append(
                     IRFigure(
                         layout=str(unit.options.get("layout", f"1x{len(panels)}")),
-                        style_preset=str(unit.options.get("style", "hatcher_bw")),
+                        style_preset=str(unit.options.get("style", DEFAULT_STYLE_PRESET)),
                         style_override_path=unit.options.get("stylesheet"),
                         panels=panels,
+                        arrows=arrows,
+                        show_frames=show_frames,
                     )
                 )
         return IRProgram(ir_version="1.0", entities=self.entities, figures=figures)
@@ -488,6 +527,7 @@ class IRLowering:
         stmts: Tuple[Any, ...],
         scope: Dict[SymbolKey, str],
         commit: bool,
+        arrow_sink: Optional[List[Tuple[Expr, Expr, Optional[str]]]] = None,
     ) -> IRPanel:
         panel = IRPanel()
         item_by_ent: Dict[str, IRPanelItem] = {}
@@ -511,14 +551,21 @@ class IRLowering:
                     eid = self._lower_expr(stmt.args[0], scope)
                     lbl = stmt.args[1].content if isinstance(stmt.args[1], TextLitExpr) else ""
                     if eid in item_by_ent:
-                        item_by_ent[eid].label_latex = lbl
+                        item = item_by_ent[eid]
                     else:
-                        item = IRPanelItem(entity=eid, role="primary", label_latex=lbl)
+                        item = IRPanelItem(entity=eid, role="primary")
                         panel.items.append(item)
                         item_by_ent[eid] = item
+                    if "component" in stmt.options:
+                        item.component_labels[int(str(stmt.options["component"]))] = lbl
+                    else:
+                        item.label_latex = lbl
                 elif stmt.macro == "\\Focus":
                     for arg in stmt.args:
                         panel.focus_entities.append(self._lower_expr(arg, scope))
+                elif stmt.macro == "\\Arrow" and arrow_sink is not None and len(stmt.args) >= 2:
+                    lbl_a = stmt.args[2].content if (len(stmt.args) == 3 and isinstance(stmt.args[2], TextLitExpr)) else None
+                    arrow_sink.append((stmt.args[0], stmt.args[1], lbl_a))
         return panel
 
     def _try_key(self, expr: Expr) -> Optional[SymbolKey]:
@@ -712,6 +759,19 @@ class IRLowering:
                     )
                 )
             if c == "D":
+                exp = self._eval_int(expr.args[0])
+                if exp == 3:
+                    return self._register(
+                        IRManifold3D(
+                            id=self._next_id("man3"),
+                            topology="ball3",
+                            orientable=True,
+                            closed=False,
+                            boundary_count=1,
+                            genus=0,
+                            euler_char=1,
+                        )
+                    )
                 return self._register(
                     IRSurface(
                         id=self._next_id("surf"),
@@ -745,6 +805,20 @@ class IRLowering:
         # Calls
         if isinstance(expr, CallExpr):
             callee = expr.callee
+
+            # Functional alias: \Sigma(g) or \Sigma(g, b)
+            if isinstance(callee, SigmaExpr):
+                g = self._eval_int(expr.args[0])
+                b = self._eval_int(expr.args[1]) if len(expr.args) == 2 else 0
+                pdg = _build_sigma_pants(g, b)
+                return self._register(
+                    IRSurface(
+                        id=self._next_id("surf"),
+                        invariants=SurfaceInvariants(2, True, g, b, 2 - 2 * g - b),
+                        repr_format="PantsDecompositionGraph",
+                        repr_data=pdg,
+                    )
+                )
 
             # \Polygon\langle ... \rangle
             if isinstance(callee, OpMacroExpr) and callee.name == "\\Polygon":
@@ -814,15 +888,149 @@ class IRLowering:
             if isinstance(callee, OpMacroExpr):
                 return self._lower_op_call(callee, expr.args, scope)
 
-        # Binary complement: R^3 \setminus K_imm or R^3 \setminus K (knot complement)
+        # Unary boundary operator \partial M (for 3-manifolds & realized 3D embeddings)
+        if isinstance(expr, UnaryExpr) and expr.op == "\\partial":
+            op_id = self._lower_expr(expr.operand, scope)
+            op_ent = self.entities[op_id]
+            if isinstance(op_ent, IRManifold3D):
+                if op_ent.topology == "ball3":
+                    return self._register(
+                        IRSurface(
+                            id=self._next_id("surf"),
+                            invariants=SurfaceInvariants(2, True, 0, 0, 2),
+                            repr_format="PantsDecompositionGraph",
+                            repr_data=PantsDecompositionGraph(base_topology="sphere"),
+                        )
+                    )
+                if op_ent.topology == "solid_torus":
+                    return self._register(
+                        IRSurface(
+                            id=self._next_id("surf"),
+                            invariants=SurfaceInvariants(2, True, 1, 0, 0),
+                            repr_format="PantsDecompositionGraph",
+                            repr_data=PantsDecompositionGraph(base_topology="torus"),
+                        )
+                    )
+            if isinstance(op_ent, IRRealization):
+                src_m = self.entities.get(op_ent.source_manifold)
+                if isinstance(src_m, IRManifold3D):
+                    if src_m.topology == "ball3":
+                        surf_id = self._register(
+                            IRSurface(
+                                id=self._next_id("surf"),
+                                invariants=SurfaceInvariants(2, True, 0, 0, 2),
+                                repr_format="PantsDecompositionGraph",
+                                repr_data=PantsDecompositionGraph(base_topology="sphere"),
+                            )
+                        )
+                        return self._register(
+                            IRRealization(
+                                id=self._next_id("real"),
+                                source_manifold=surf_id,
+                                ambient=op_ent.ambient,
+                                map_kind="Embedding",
+                                template_id="ball3_boundary",
+                                template_params=dict(op_ent.template_params),
+                                container=op_id,
+                                spatial_relation="boundary_of",
+                            )
+                        )
+                    if src_m.topology == "solid_torus":
+                        surf_id = self._register(
+                            IRSurface(
+                                id=self._next_id("surf"),
+                                invariants=SurfaceInvariants(2, True, 1, 0, 0),
+                                repr_format="PantsDecompositionGraph",
+                                repr_data=PantsDecompositionGraph(base_topology="torus"),
+                            )
+                        )
+                        return self._register(
+                            IRRealization(
+                                id=self._next_id("real"),
+                                source_manifold=surf_id,
+                                ambient=op_ent.ambient,
+                                map_kind="Embedding",
+                                template_id="solid_torus_boundary",
+                                template_params=dict(op_ent.template_params),
+                                container=op_id,
+                                spatial_relation="boundary_of",
+                            )
+                        )
+
+        # Binary Cartesian product M_1 \times M_2 (S^1 x S^1 = T^2, S^1 x I = Annulus, S^1 x D^2 = SolidTorus)
+        if isinstance(expr, BinaryExpr) and expr.op == "\\times":
+            l_id = self._lower_expr(expr.left, scope)
+            r_id = self._lower_expr(expr.right, scope)
+            l_ent = self.entities[l_id]
+            r_ent = self.entities[r_id]
+            if isinstance(l_ent, IRCurveManifold) and isinstance(r_ent, IRCurveManifold):
+                if l_ent.closed and r_ent.closed:
+                    return self._register(
+                        IRSurface(
+                            id=self._next_id("surf"),
+                            invariants=SurfaceInvariants(2, True, 1, 0, 0),
+                            repr_format="PantsDecompositionGraph",
+                            repr_data=PantsDecompositionGraph(base_topology="torus"),
+                        )
+                    )
+                return self._register(
+                    IRSurface(
+                        id=self._next_id("surf"),
+                        invariants=SurfaceInvariants(2, True, 0, 2, 0),
+                        repr_format="PantsDecompositionGraph",
+                        repr_data=PantsDecompositionGraph(base_topology="annulus"),
+                    )
+                )
+            is_s1_d2 = (
+                isinstance(l_ent, IRCurveManifold) and l_ent.closed
+                and isinstance(r_ent, IRSurface) and r_ent.invariants.genus_or_crosscaps == 0 and r_ent.invariants.boundary_count == 1
+            )
+            is_d2_s1 = (
+                isinstance(r_ent, IRCurveManifold) and r_ent.closed
+                and isinstance(l_ent, IRSurface) and l_ent.invariants.genus_or_crosscaps == 0 and l_ent.invariants.boundary_count == 1
+            )
+            if is_s1_d2 or is_d2_s1:
+                return self._register(
+                    IRManifold3D(
+                        id=self._next_id("man3"),
+                        topology="solid_torus",
+                        orientable=True,
+                        closed=False,
+                        boundary_count=1,
+                        genus=1,
+                        euler_char=0,
+                    )
+                )
+            return self._register(
+                IRManifold3D(
+                    id=self._next_id("man3"),
+                    topology="product3",
+                    orientable=True,
+                    closed=False,
+                    boundary_count=1,
+                    genus=0,
+                    euler_char=0,
+                )
+            )
+
+        # Binary complement: R^3 \setminus K_imm, R^3 \setminus K, or B^3 \setminus V
         if isinstance(expr, BinaryExpr) and expr.op == "\\setminus":
+            l_trec = self.check.expr_types.get(id(expr.left))
+            container_id: Optional[str] = None
+            amb_str = "R3"
+            if l_trec is not None and l_trec.kind == "AmbientSpace":
+                amb_str = l_trec.ambient or "R3"
+            else:
+                container_id = self._lower_expr(expr.left, scope)
+                c_ent = self.entities.get(container_id)
+                amb_str = getattr(c_ent, "ambient", None) or "R3"
             obs_id = self._lower_expr(expr.right, scope)
             obs = self.entities[obs_id]
             if isinstance(obs, IRKnotLink):
                 comps = [
                     {
                         "region_id": "U_knot",
-                        "bounded": False,
+                        "bounded": container_id is not None,
                         "homotopy_spine_type": "knot_complement_wirtinger_2complex",
                         "obstacle_rolfsen": obs.rolfsen or obs.name,
                     }
@@ -839,14 +1047,19 @@ class IRLowering:
                         {"region_id": "U_in", "bounded": True, "homotopy_spine_type": "solid_torus_neck_loop"},
                         {"region_id": "U_ext", "bounded": False, "homotopy_spine_type": "exterior_handle_loop"},
                     ]
+                elif tpl.startswith("solid_torus") or tpl.startswith("torus"):
+                    comps = [
+                        {"region_id": "U_dual", "bounded": container_id is not None, "homotopy_spine_type": "solid_torus_dual_loop"},
+                    ]
                 else:
-                    comps = [{"region_id": "U_0", "bounded": False, "homotopy_spine_type": "dual_1_skeleton"}]
+                    comps = [{"region_id": "U_0", "bounded": container_id is not None, "homotopy_spine_type": "dual_1_skeleton"}]
             return self._register(
                 IRComplement3D(
                     id=self._next_id("comp"),
-                    ambient="R3",
+                    ambient=amb_str,
                     obstacle=obs_id,
                     components=comps,
+                    container=container_id,
                 )
             )
 
@@ -894,6 +1107,71 @@ class IRLowering:
                         invariants={"split": True, "determinant": 0},
                     )
                 )
+            if isinstance(l_ent, IRSurface) and isinstance(r_ent, IRSurface):
+                base_topo = (
+                    l_ent.repr_data.base_topology
+                    if isinstance(l_ent.repr_data, PantsDecompositionGraph)
+                    else "pants_assembly"
+                )
+                return self._register(
+                    IRSurface(
+                        id=self._next_id("surf"),
+                        invariants=SurfaceInvariants(
+                            dim=2,
+                            orientable=l_ent.invariants.orientable and r_ent.invariants.orientable,
+                            genus_or_crosscaps=l_ent.invariants.genus_or_crosscaps,
+                            boundary_count=l_ent.invariants.boundary_count + r_ent.invariants.boundary_count,
+                            euler_char=l_ent.invariants.euler_char + r_ent.invariants.euler_char,
+                        ),
+                        repr_format="PantsDecompositionGraph",
+                        repr_data=PantsDecompositionGraph(base_topology=base_topo),
+                        components=l_ent.components + r_ent.components,
+                    )
+                )
+
+        # Wedge sum A \vee B (CW complex bouquet of spheres / circles / tori)
+        if isinstance(expr, BinaryExpr) and expr.op == "\\vee":
+            l_id = self._lower_expr(expr.left, scope)
+            r_id = self._lower_expr(expr.right, scope)
+            l_ent = self.entities[l_id]
+            r_ent = self.entities[r_id]
+
+            def _ent_wedge_counts(e: Any) -> Tuple[int, int, int, int]:
+                if isinstance(e, IRCWComplex) and e.cw_kind in {"wedge", "deformation_retract"}:
+                    return (
+                        int(e.params.get("spheres", 0)),
+                        int(e.params.get("circles", 0)),
+                        int(e.params.get("tori", 0)),
+                        e.euler_char,
+                    )
+                if isinstance(e, IRSurface) and e.invariants.orientable and e.invariants.boundary_count == 0:
+                    if e.invariants.genus_or_crosscaps == 0:
+                        return (e.components, 0, 0, e.invariants.euler_char)
+                    if e.invariants.genus_or_crosscaps == 1:
+                        return (0, 0, e.components, e.invariants.euler_char)
+                if isinstance(e, IRCurveManifold) and e.closed:
+                    return (0, e.components, 0, e.euler_char)
+                return (0, 0, 0, 1)
+
+            ls, lc, lt, lchi = _ent_wedge_counts(l_ent)
+            rs, rc, rt, rchi = _ent_wedge_counts(r_ent)
+            tot_s, tot_c, tot_t = ls + rs, lc + rc, lt + rt
+            comps_list: List[Dict[str, Any]] = []
+            if tot_s:
+                comps_list.append({"type": "sphere", "count": tot_s})
+            if tot_c:
+                comps_list.append({"type": "circle", "count": tot_c})
+            if tot_t:
+                comps_list.append({"type": "torus", "count": tot_t})
+            return self._register(
+                IRCWComplex(
+                    id=self._next_id("cw"),
+                    cw_kind="wedge",
+                    euler_char=lchi + rchi - 1,
+                    components=comps_list,
+                    params={"spheres": tot_s, "circles": tot_c, "tori": tot_t},
+                )
+            )
 
         # Connected sum M_1 # M_2 (Surfaces OR 1D Knots!)
         if isinstance(expr, BinaryExpr) and expr.op == "\\#":
@@ -998,15 +1276,21 @@ class IRLowering:
 
         if name in {"\\Meridian", "\\Longitude", "\\Waist", "\\Cuff"}:
             host_id = self._lower_expr(args[0], scope)
-            idx = self._eval_int(args[1])
+            idx = self._eval_int(args[1]) if len(args) >= 2 else 1
             if name == "\\Meridian":
                 dt = [DehnThurstonCoord(seam_or_cuff_id=idx, intersection_m=0, twist_t=1)]
+                ckind = "meridian"
             elif name == "\\Longitude":
                 dt = [DehnThurstonCoord(seam_or_cuff_id=idx, intersection_m=1, twist_t=0)]
+                ckind = "longitude"
             elif name == "\\Cuff":
                 dt = [DehnThurstonCoord(seam_or_cuff_id=100 + idx, intersection_m=0, twist_t=1)]
+                ckind = "cuff"
             else:
                 dt = [DehnThurstonCoord(seam_or_cuff_id=50 + idx, intersection_m=0, twist_t=1)]
+                ckind = "waist"
+            placement = str(opts["at"]) if "at" in opts else None
+            mult = max(1, int(opts.get("count", 1)))
             return self._register(
                 IRCurveOnSurface(
                     id=self._next_id("curve"),
@@ -1015,6 +1299,41 @@ class IRLowering:
                     closed=True,
                     sidedness="TwoSided",
                     dehn_thurston=dt,
+                    curve_kind=ckind,
+                    placement=placement,
+                    multiplicity=mult,
+                )
+            )
+
+        if name == "\\Equator":
+            host_id = self._lower_expr(args[0], scope)
+            placement = str(opts.get("plane", opts.get("position", "horizontal")))
+            return self._register(
+                IRCurveOnSurface(
+                    id=self._next_id("curve"),
+                    host_surface=host_id,
+                    simple=True,
+                    closed=True,
+                    sidedness="TwoSided",
+                    dehn_thurston=[],
+                    curve_kind="equator",
+                    placement=placement,
+                    multiplicity=1,
+                )
+            )
+
+        if name == "\\MeridianDisk":
+            host_id = self._lower_expr(args[0], scope)
+            idx = self._eval_int(args[1]) if len(args) >= 2 else 1
+            placement = str(opts["at"]) if "at" in opts else None
+            mult = max(1, int(opts.get("count", 1)))
+            return self._register(
+                IRSubmanifoldDisk(
+                    id=self._next_id("disk"),
+                    host_surface=host_id,
+                    handle_index=idx,
+                    placement=placement,
+                    multiplicity=mult,
                 )
             )
 
@@ -1067,30 +1386,55 @@ class IRLowering:
         if name == "\\Embed":
             src_id = self._lower_expr(args[0], scope)
             src = self.entities[src_id]
+            amb_trec = self.check.expr_types.get(id(args[1]))
+            container_id: Optional[str] = None
+            amb_str = "R3"
+            if amb_trec is not None and amb_trec.kind == "AmbientSpace":
+                amb_str = amb_trec.ambient or "R3"
+            else:
+                container_id = self._lower_expr(args[1], scope)
+                c_ent = self.entities.get(container_id)
+                amb_str = getattr(c_ent, "ambient", None) or "R3"
             if isinstance(src, IRCurveManifold):
                 if "link" in opts:
+                    raw_link = str(opts["link"]).strip().lower()
+                    if raw_link == "unlink" and src.components >= 2:
+                        return self._register(
+                            IRKnotLink(
+                                id=self._next_id("link"),
+                                family="classic_link",
+                                name=f"unlink_{src.components}",
+                                rolfsen=f"0_1^{src.components}",
+                                components=src.components,
+                                crossing_number=0,
+                                chirality=0,
+                                linking_matrix=[[0] * src.components for _ in range(src.components)],
+                                invariants={"split": True, "determinant": 0},
+                                ambient=container_id or amb_str,
+                            )
+                        )
                     spec = resolve_link_spec(str(opts["link"]), op.span)
                     mirror_flag = str(opts.get("mirror", "")).lower() in {"true", "1", "yes"}
-                    return self._register(
-                        _build_knot_ir_from_spec(
-                            self._next_id("link"), spec, family="classic_link", mirror=mirror_flag
-                        )
+                    kl = _build_knot_ir_from_spec(
+                        self._next_id("link"), spec, family="classic_link", mirror=mirror_flag
                     )
+                    kl.ambient = container_id or amb_str
+                    return self._register(kl)
                 if "knot" in opts:
                     spec = resolve_knot_spec(str(opts["knot"]), op.span)
                     mirror_flag = bool(spec.get("mirror", False))
                     if str(opts.get("mirror", "")).lower() in {"true", "1", "yes"}:
                         mirror_flag = not mirror_flag
                     kink_flag = str(opts.get("kink", "")).lower() in {"true", "1", "yes"}
-                    return self._register(
-                        _build_knot_ir_from_spec(
-                            self._next_id("knot"), spec, family="prime_knot", mirror=mirror_flag, kink=kink_flag
-                        )
+                    kl = _build_knot_ir_from_spec(
+                        self._next_id("knot"), spec, family="prime_knot", mirror=mirror_flag, kink=kink_flag
                     )
+                    kl.ambient = container_id or amb_str
+                    return self._register(kl)
                 if src.components == 1:
-                    return self._register(
-                        _build_knot_ir_from_spec(self._next_id("knot"), KNOT_CATALOG["unknot"], family="prime_knot")
-                    )
+                    kl = _build_knot_ir_from_spec(self._next_id("knot"), KNOT_CATALOG["unknot"], family="prime_knot")
+                    kl.ambient = container_id or amb_str
+                    return self._register(kl)
                 return self._register(
                     IRKnotLink(
                         id=self._next_id("link"),
@@ -1102,18 +1446,62 @@ class IRLowering:
                         chirality=0,
                         linking_matrix=[[0] * src.components for _ in range(src.components)],
                         invariants={"split": True, "determinant": 0},
+                        ambient=container_id or amb_str,
+                    )
+                )
+            if isinstance(src, IRManifold3D):
+                default_layout = "heegaard" if (container_id is not None and src.topology == "solid_torus") else "standard"
+                layout = str(opts.get("layout", default_layout))
+                tpl = f"{src.topology}_{layout}"
+                return self._register(
+                    IRRealization(
+                        id=self._next_id("real"),
+                        source_manifold=src_id,
+                        ambient=amb_str,
+                        map_kind="Embedding",
+                        template_id=tpl,
+                        template_params={"layout": layout, "topology": src.topology},
+                        container=container_id,
+                        spatial_relation="nested" if container_id is not None else "standard",
                     )
                 )
             layout = str(opts.get("layout", "standard"))
-            tpl = "torus_standard" if (isinstance(src, IRSurface) and src.invariants.genus_or_crosscaps == 1 and src.invariants.boundary_count == 0) else f"handlebody_{layout}"
+            if isinstance(src, IRSurface) and src.components > 1:
+                base_t = (
+                    src.repr_data.base_topology
+                    if isinstance(src.repr_data, PantsDecompositionGraph)
+                    else "surface"
+                )
+                rel = layout if layout in {"tangent_ring", "tangent_chain"} else "tangent_chain"
+                tpl = f"multi_{base_t}_{rel}"
+                return self._register(
+                    IRRealization(
+                        id=self._next_id("real"),
+                        source_manifold=src_id,
+                        ambient=amb_str,
+                        map_kind="Embedding",
+                        template_id=tpl,
+                        template_params={"layout": rel, "components": src.components, "base_topology": base_t},
+                        container=container_id,
+                        spatial_relation=rel,
+                    )
+                )
+            if isinstance(src, IRSurface) and src.invariants.genus_or_crosscaps == 1 and src.invariants.boundary_count == 0:
+                tpl = "torus_standard" if layout == "standard" else f"torus_{layout}"
+            elif isinstance(src, IRSurface) and src.invariants.genus_or_crosscaps == 0 and src.invariants.boundary_count == 0:
+                tpl = "sphere_standard" if layout == "standard" else f"sphere_{layout}"
+            else:
+                tpl = f"handlebody_{layout}"
             return self._register(
                 IRRealization(
                     id=self._next_id("real"),
                     source_manifold=src_id,
-                    ambient="R3",
+                    ambient=amb_str,
                     map_kind="Embedding",
                     template_id=tpl,
                     template_params={"layout": layout},
+                    container=container_id,
+                    spatial_relation="nested" if container_id is not None else "standard",
                 )
             )
 
@@ -1268,6 +1656,27 @@ class IRLowering:
         if name in {"\\Core", "\\Bridge"}:
             host_id = self._lower_expr(args[0], scope)
             host = self.entities[host_id]
+            is_solid_torus = (
+                (isinstance(host, IRManifold3D) and host.topology == "solid_torus")
+                or (isinstance(host, IRRealization) and (
+                    host.template_id.startswith("solid_torus")
+                    or (isinstance(self.entities.get(host.source_manifold), IRManifold3D)
+                        and self.entities[host.source_manifold].topology == "solid_torus")
+                ))
+            )
+            if name == "\\Core" and is_solid_torus:
+                return self._register(
+                    IRSpatialGraph(
+                        id=self._next_id("sgraph"),
+                        ambient=host_id,
+                        vertices=[],
+                        edges=[{"e_id": 0, "u": 0, "v": 0, "component": "core"}],
+                        spatial_encoding={
+                            "format": "SolidTorusCore",
+                            "source_solid_torus": host_id,
+                        },
+                    )
+                )
             is_mobius = isinstance(host, IRSurface) and (not host.invariants.orientable) and host.invariants.genus_or_crosscaps == 1
             sided = "OneSided" if (name == "\\Core" and is_mobius) else "TwoSided"
             idx = self._eval_int(args[1]) if len(args) >= 2 else 1
@@ -1280,6 +1689,7 @@ class IRLowering:
                     closed=True,
                     sidedness=sided,
                     dehn_thurston=[DehnThurstonCoord(seam_or_cuff_id=cid, intersection_m=0, twist_t=1)],
+                    curve_kind="core" if name == "\\Core" else "bridge",
                 )
             )
 
@@ -1380,11 +1790,59 @@ class IRLowering:
                 )
             )
 
-        if name == "\\Spine":
+        if name in {"\\Spine", "\\DeformationRetract"}:
             comp_id = self._lower_expr(args[0], scope)
             comp_ent: IRComplement3D = self.entities[comp_id]
-            obs: IRRealization = self.entities[comp_ent.obstacle]
-            if obs.template_id == "klein_figure8":
+            obs = self.entities[comp_ent.obstacle]
+            if name == "\\DeformationRetract" and isinstance(obs, IRKnotLink):
+                is_unlink = obs.name == "unknot" or obs.name.startswith("unlink") or obs.family == "split_link"
+                if is_unlink:
+                    k = max(1, obs.components)
+                    pi1 = "Z" if k == 1 else " * ".join(["Z"] * k)
+                    return self._register(
+                        IRCWComplex(
+                            id=self._next_id("cw"),
+                            cw_kind="deformation_retract",
+                            euler_char=1,
+                            base_entity=comp_id,
+                            components=[
+                                {"type": "sphere", "count": k},
+                                {"type": "circle", "count": k},
+                            ],
+                            params={
+                                "retract_kind": "unlink_complement",
+                                "obstacle_id": obs.id,
+                                "spheres": k,
+                                "circles": k,
+                                "tori": 0,
+                                "components": k,
+                                "fundamental_group": pi1,
+                            },
+                        )
+                    )
+                if obs.name == "hopf":
+                    return self._register(
+                        IRCWComplex(
+                            id=self._next_id("cw"),
+                            cw_kind="deformation_retract",
+                            euler_char=1,
+                            base_entity=comp_id,
+                            components=[
+                                {"type": "sphere", "count": 1},
+                                {"type": "torus", "count": 1},
+                            ],
+                            params={
+                                "retract_kind": "hopf_complement",
+                                "obstacle_id": obs.id,
+                                "spheres": 1,
+                                "circles": 0,
+                                "tori": 1,
+                                "components": 2,
+                                "fundamental_group": "Z x Z",
+                            },
+                        )
+                    )
+            if isinstance(obs, IRRealization) and obs.template_id == "klein_figure8":
                 # (2,1)-cable C_in + exterior axis C_ext: initial oblique projection has 4 linking crossings + 1 R1 kink
                 pd = [
                     PDCrossing(0, (1, 5, 2, 6), 1),
@@ -1403,6 +1861,21 @@ class IRLowering:
                             "format": "PDCode",
                             "pd_crossings": pd,
                             "source_complement": comp_id,
+                        },
+                    )
+                )
+            if isinstance(obs, IRRealization) and (obs.template_id.startswith("solid_torus") or obs.template_id.startswith("torus")):
+                return self._register(
+                    IRSpatialGraph(
+                        id=self._next_id("sgraph"),
+                        ambient=comp_id,
+                        vertices=[],
+                        edges=[{"e_id": 0, "u": 0, "v": 0, "component": "dual_link"}],
+                        spatial_encoding={
+                            "format": "SolidTorusComplementDual",
+                            "source_complement": comp_id,
+                            "source_obstacle": obs.id,
+                            "container": comp_ent.container,
                         },
                     )
                 )
@@ -1523,6 +1996,152 @@ class IRLowering:
                     id=self._next_id("skel"),
                     source_entity=src_id,
                     skeleton_dim=dim_map[name],
+                )
+            )
+
+        if name == "\\Cover":
+            base_id = self._lower_expr(args[0], scope)
+            cut_id = self._lower_expr(args[1], scope) if len(args) == 2 else None
+            base_ent = self.entities[base_id]
+            base_g = base_ent.invariants.genus_or_crosscaps if isinstance(base_ent, IRSurface) else 2
+            if isinstance(base_ent, IRRealization):
+                src_m = self.entities.get(base_ent.source_manifold)
+                if isinstance(src_m, IRSurface):
+                    base_g = src_m.invariants.genus_or_crosscaps
+            sheets = max(2, int(opts.get("sheets", 2)))
+            cov_g = 1 + sheets * (base_g - 1)
+            cov_chi = sheets * (2 - 2 * base_g)
+            return self._register(
+                IRSurface(
+                    id=self._next_id("surf"),
+                    invariants=SurfaceInvariants(2, True, cov_g, 0, cov_chi),
+                    repr_format="SymmetricCoveringSurface",
+                    repr_data={
+                        "sheets": sheets,
+                        "base_genus": base_g,
+                        "arm_handles": base_g - 1,
+                        "base_surface": base_id,
+                        "cut_curve": cut_id,
+                    },
+                )
+            )
+
+        if name == "\\Lift":
+            cov_id = self._lower_expr(args[0], scope)
+            _ = self._lower_expr(args[1], scope)
+            cov_ent = self.entities[cov_id]
+            sheets = int(cov_ent.repr_data.get("sheets", 2)) if (isinstance(cov_ent, IRSurface) and isinstance(cov_ent.repr_data, dict)) else 2
+            if len(args) == 3:
+                sheet_idx = self._eval_int(args[2])
+                return self._register(
+                    IRCurveOnSurface(
+                        id=self._next_id("curve"),
+                        host_surface=cov_id,
+                        simple=True,
+                        closed=True,
+                        sidedness="TwoSided",
+                        dehn_thurston=[],
+                        curve_kind="cover_lift",
+                        placement=str(sheet_idx),
+                        multiplicity=1,
+                    )
+                )
+            return self._register(
+                IRCurveOnSurface(
+                    id=self._next_id("curve"),
+                    host_surface=cov_id,
+                    simple=True,
+                    closed=True,
+                    sidedness="TwoSided",
+                    dehn_thurston=[],
+                    curve_kind="cover_lift",
+                    placement="all",
+                    multiplicity=sheets,
+                )
+            )
+
+        if name == "\\Attach":
+            base_id = self._lower_expr(args[0], scope)
+            cell_id = self._lower_expr(args[1], scope)
+            base_ent = self.entities[base_id]
+            cell_ent = self.entities[cell_id]
+            if isinstance(cell_ent, IRSubmanifoldDisk):
+                k = cell_ent.multiplicity
+                return self._register(
+                    IRCWComplex(
+                        id=self._next_id("cw"),
+                        cw_kind="cell_attachment",
+                        euler_char=k,
+                        base_entity=base_id,
+                        attached_entities=[cell_id],
+                        params={"attachment_type": "torus_meridian_disks", "disk_count": k},
+                    )
+                )
+            if isinstance(cell_ent, IRCurveManifold) and not cell_ent.closed:
+                k = 4
+                if isinstance(base_ent, IRRealization):
+                    k = int(base_ent.template_params.get("components", 4))
+                elif isinstance(base_ent, IRSurface):
+                    k = base_ent.components
+                return self._register(
+                    IRCWComplex(
+                        id=self._next_id("cw"),
+                        cw_kind="cell_attachment",
+                        euler_char=k,
+                        base_entity=base_id,
+                        attached_entities=[cell_id],
+                        params={"attachment_type": "sphere_chain_arc", "sphere_count": k},
+                    )
+                )
+            return self._register(
+                IRCWComplex(
+                    id=self._next_id("cw"),
+                    cw_kind="cell_attachment",
+                    euler_char=0,
+                    base_entity=base_id,
+                    attached_entities=[cell_id],
+                    params={"attachment_type": "generic"},
+                )
+            )
+
+        if name == "\\Quotient":
+            space_id = self._lower_expr(args[0], scope)
+            sub_id = self._lower_expr(args[1], scope) if len(args) == 2 else None
+            space_ent = self.entities[space_id]
+            if isinstance(space_ent, IRCWComplex):
+                att = space_ent.params.get("attachment_type")
+                if att == "torus_meridian_disks":
+                    k = int(space_ent.params.get("disk_count", 4))
+                    return self._register(
+                        IRCWComplex(
+                            id=self._next_id("cw"),
+                            cw_kind="quotient",
+                            euler_char=k,
+                            base_entity=space_id,
+                            collapsed_entity=sub_id,
+                            params={"quotient_result": "tangent_sphere_ring", "sphere_count": k},
+                        )
+                    )
+                if att == "sphere_chain_arc":
+                    k = int(space_ent.params.get("sphere_count", 4))
+                    return self._register(
+                        IRCWComplex(
+                            id=self._next_id("cw"),
+                            cw_kind="quotient",
+                            euler_char=k,
+                            base_entity=space_id,
+                            collapsed_entity=sub_id,
+                            params={"quotient_result": "wedge_spheres_circle", "spheres": k, "circles": 1},
+                        )
+                    )
+            return self._register(
+                IRCWComplex(
+                    id=self._next_id("cw"),
+                    cw_kind="quotient",
+                    euler_char=1,
+                    base_entity=space_id,
+                    collapsed_entity=sub_id,
+                    params={"quotient_result": "generic"},
                 )
             )
 
