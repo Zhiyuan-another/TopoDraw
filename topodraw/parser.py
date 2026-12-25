@@ -11,10 +11,13 @@ from lark import Lark, Token, Transformer, Tree, UnexpectedCharacters, Unexpecte
 from lark.exceptions import VisitError
 
 from .ast_nodes import (
+    AssembleBlock,
     BBSymbolExpr,
     BinaryExpr,
     BindingStmt,
     CallExpr,
+    ConstraintStmt,
+    ConstructBlock,
     DirectiveStmt,
     Expr,
     IdentExpr,
@@ -25,6 +28,7 @@ from .ast_nodes import (
     PrimeExpr,
     Program,
     SetLitExpr,
+    SharedBlock,
     SigmaExpr,
     StyleFuncVal,
     StylePreset,
@@ -61,6 +65,10 @@ _BB_NORMALIZE: Dict[str, str] = {
 
 _OP_NORMALIZE: Dict[str, str] = {
     "\\GeodesicMesh": "\\GeodesicMesh",
+    "\\Cylinder": "\\Tube",
+    "\\WedgeDome": "\\WedgeCap",
+    "\\PinchTube": "\\Homotopy",
+    "\\Patch": "\\Hub",
 }
 
 _FORBIDDEN_VISUAL_OPT_KEYS = frozenset(
@@ -136,6 +144,38 @@ def _check_visual_leakage(options: Dict[str, Any], span: Optional[SourceSpan]) -
             )
 
 
+def _parse_symbol_key_from_opt(raw: Any, span: Optional[SourceSpan]) -> SymbolKey:
+    """Parse a construct block `name=...` option (e.g. `X` or `R_{\\text{lk}}`) into a SymbolKey."""
+    text = str(raw).strip()
+    if not text:
+        raise TopoDrawError(
+            code="E100",
+            name="InvalidConstructName",
+            message="Construct block `name` option cannot be empty.",
+            span=span,
+        )
+    # Strip optional enclosing $...$
+    if len(text) >= 2 and text[0] == "$" and text[-1] == "$":
+        text = text[1:-1].strip()
+    # Reuse the main grammar on a tiny dummy binding to guarantee 100% SymbolKey parity
+    dummy = f"\\begin{{topodraw}}\n  {text} \\coloneqq \\Point\n\\end{{topodraw}}"
+    try:
+        prog = parse_topodraw(dummy)
+        blk = prog.units[0]
+        assert isinstance(blk, TopodrawBlock) and blk.statements
+        stmt = blk.statements[0]
+        assert isinstance(stmt, BindingStmt)
+        return stmt.targets[0]
+    except TopoDrawError as exc:
+        raise TopoDrawError(
+            code="E100",
+            name="InvalidConstructName",
+            message=f"Invalid construct symbol name '{text}': {exc.message}",
+            hint="Use a valid LaTeX math identifier, e.g. name=X or name={R_{\\text{lk}}}.",
+            span=span,
+        ) from exc
+
+
 class _TopoDrawTransformer(Transformer):
     def start(self, items):
         return Program(units=tuple(items))
@@ -152,15 +192,47 @@ class _TopoDrawTransformer(Transformer):
         _check_visual_leakage(opts, _span_from_tok(begin_tok))
         return TopodrawBlock(options=opts, statements=stmts, span=_span_from_tok(begin_tok))
 
+    def construct_block(self, items):
+        begin_tok = items[0]
+        opts: Dict[str, Any] = {}
+        stmts: Tuple[Any, ...] = ()
+        for item in items[1:-1]:
+            if isinstance(item, dict):
+                opts = item
+            elif isinstance(item, tuple):
+                stmts = item
+        span = _span_from_tok(begin_tok)
+        _check_visual_leakage(opts, span)
+        name_sym: Optional[SymbolKey] = None
+        if "name" in opts:
+            name_sym = _parse_symbol_key_from_opt(opts["name"], span)
+        return ConstructBlock(options=opts, statements=stmts, name_symbol=name_sym, span=span)
+
+    def assemble_block(self, items):
+        begin_tok = items[0]
+        opts: Dict[str, Any] = {}
+        stmts: Tuple[Any, ...] = ()
+        for item in items[1:-1]:
+            if isinstance(item, dict):
+                opts = item
+            elif isinstance(item, tuple):
+                stmts = item
+        span = _span_from_tok(begin_tok)
+        _check_visual_leakage(opts, span)
+        name_sym: Optional[SymbolKey] = None
+        if "name" in opts:
+            name_sym = _parse_symbol_key_from_opt(opts["name"], span)
+        return AssembleBlock(options=opts, statements=stmts, name_symbol=name_sym, span=span)
+
     def topofigure_block(self, items):
         begin_tok = items[0]
         opts: Dict[str, Any] = {}
-        shared: List[TopodrawBlock] = []
+        shared: List[SharedBlock] = []
         panels: List[PanelBlock] = []
         for item in items[1:-1]:
             if isinstance(item, dict):
                 opts = item
-            elif isinstance(item, TopodrawBlock):
+            elif isinstance(item, (TopodrawBlock, ConstructBlock, AssembleBlock)):
                 shared.append(item)
             elif isinstance(item, PanelBlock):
                 panels.append(item)
@@ -231,15 +303,33 @@ class _TopoDrawTransformer(Transformer):
         _check_visual_leakage(opts, span)
         return DirectiveStmt(macro=str(macro_tok), options=opts, args=args, span=span)
 
+    def constraint_stmt(self, items):
+        macro_tok = items[0]
+        opts: Dict[str, Any] = {}
+        args: Tuple[Expr, ...] = ()
+        for item in items[1:]:
+            if isinstance(item, dict):
+                opts = item
+            elif isinstance(item, tuple):
+                args = item
+        span = _span_from_tok(macro_tok)
+        _check_visual_leakage(opts, span)
+        return ConstraintStmt(macro=str(macro_tok), options=opts, args=args, span=span)
+
     def binding_stmt(self, items):
-        # lvalue, optional type_annot, ASSIGN, expr
-        lval_key, lval_span = items[0]
+        # lvalue_list, optional type_annot, ASSIGN, expr
+        lval_pairs = items[0]
+        targets = tuple(k for k, _ in lval_pairs)
+        first_span = lval_pairs[0][1]
         t_annot: Optional[TypeAnnot] = None
         expr = items[-1]
         for item in items[1:-1]:
             if isinstance(item, TypeAnnot):
                 t_annot = item
-        return BindingStmt(target=lval_key, value=expr, type_annot=t_annot, span=lval_span)
+        return BindingStmt(targets=targets, value=expr, type_annot=t_annot, span=first_span)
+
+    def lvalue_list(self, items):
+        return tuple(x for x in items if not isinstance(x, Token))
 
     def lvalue(self, items):
         base_tok = items[0]
@@ -395,6 +485,10 @@ class _TopoDrawTransformer(Transformer):
 
     def prim_interval(self, items):
         return IntervalLitExpr(start=items[1], end=items[3], span=_span_from_tok(items[0]))
+
+    def prim_paren_tuple(self, items):
+        # LPAR, expr, COMMA, arg_list, RPAR
+        return TupleLitExpr(elements=(items[1],) + items[3], span=_span_from_tok(items[0]))
 
     def prim_paren(self, items):
         return items[1]

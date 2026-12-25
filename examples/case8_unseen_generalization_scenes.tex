@@ -1,0 +1,66 @@
+\begin{topofigure}[layout=1x3]
+  % Unseen Scene 1: Heegaard-style solid torus inside 3-ball with core & dual linking circle (no tangency!)
+  \begin{construct}[name=H]
+    B &\coloneqq \mathbb{S}^2 \\
+    T &\coloneqq \mathbb{T}^2 \\
+    c, d &\coloneqq \mathbb{S}^1 \\
+    &\Inside(T, B) \\
+    &\CoreIn(c, T) \\
+    &\Inside(d, B) \\
+    &\Outside(d, T) \\
+    &\Thread(d, T) \\
+    &\Render[role=emphasis](c, d) \\
+    &\Annotate(c, \text{$c$}) \\
+    &\Annotate(d, \text{$d$})
+  \end{construct}
+
+  % Unseen Scene 2: 3D regular tetrahedron of 4 mutually tangent spheres + obstacle-avoiding bridge arc
+  \begin{construct}[name={K_4}]
+    S_1, S_2, S_3, S_4 &\coloneqq \mathbb{S}^2 \\
+    e &\coloneqq \Arc \\
+    &\Tangent(S_1, S_2) \\
+    &\Tangent(S_1, S_3) \\
+    &\Tangent(S_1, S_4) \\
+    &\Tangent(S_2, S_3) \\
+    &\Tangent(S_2, S_4) \\
+    &\Tangent(S_3, S_4) \\
+    &\Connect(e, S_1, S_4) \\
+    &\Outside(e, S_1, S_2, S_3, S_4)
+  \end{construct}
+
+  % Unseen Scene 3: 3-component unlinked bouquet (auto-adapts to 3 pinched spheres at x_0!)
+  \begin{construct}[name={R_3}]
+    S_1, S_2, S_3 &\coloneqq \mathbb{S}^2 \\
+    A_1, A_2, A_3, \gamma_1, \gamma_2, \gamma_3 &\coloneqq \mathbb{S}^1 \\
+    x_0 &\coloneqq \Point \\
+    &\Tangent(S_1, x_0) \\
+    &\Tangent(S_2, x_0) \\
+    &\Tangent(S_3, x_0) \\
+    &\Inside(A_1, S_1) \\
+    &\Inside(A_2, S_2) \\
+    &\Inside(A_3, S_3) \\
+    &\Pin(\gamma_1, x_0) \\
+    &\Link(\gamma_1, A_1) \\
+    &\Inside(\gamma_1, S_1) \\
+    &\Pin(\gamma_2, x_0) \\
+    &\Link(\gamma_2, A_2) \\
+    &\Inside(\gamma_2, S_2) \\
+    &\Pin(\gamma_3, x_0) \\
+    &\Link(\gamma_3, A_3) \\
+    &\Inside(\gamma_3, S_3) \\
+    &\Render[role=emphasis](A_1, A_2, A_3) \\
+    &\Annotate(x_0, \text{$x_0$})
+  \end{construct}
+
+  \begin{panel}[title={Centered Torus \& Dual Link in $\mathbb{B}^3$}]
+    &\Render(H)
+  \end{panel}
+
+  \begin{panel}[title={3D Tangent Tetrahedron + 1-Cell Bridge}]
+    &\Render(K_4)
+  \end{panel}
+
+  \begin{panel}[title={3-Component Bouquet $\bigvee_3 \mathbb{S}^1 \vee \bigvee_3 \mathbb{S}^2$}]
+    &\Render(R_3)
+  \end{panel}
+\end{topofigure}

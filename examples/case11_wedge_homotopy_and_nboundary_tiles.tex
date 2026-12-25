@@ -1,0 +1,64 @@
+\begin{topofigure}[layout=2x3]
+  % 1. 2D curved tile whose boundary is S^1 \vee S^1 (wedge bouquet cap, no dummy vertex!)
+  \begin{assemble}[name={K_{\text{wed}}}]
+    B &\coloneqq \mathbb{S}^1 \vee \mathbb{S}^1 \\
+    W &\coloneqq \WedgeCap(B)
+  \end{assemble}
+
+  % 2. 2D homotopy cobordism from S^1 \vee S^1 to S^1
+  \begin{assemble}[name={K_{\text{hom}}}]
+    B &\coloneqq \mathbb{S}^1 \vee \mathbb{S}^1 \\
+    c &\coloneqq \mathbb{S}^1 \\
+    H &\coloneqq \Homotopy(B, c)
+  \end{assemble}
+
+  % 3. 3-petal bouquet homotopy cobordism from S^1 \vee S^1 \vee S^1 to S^1
+  \begin{assemble}[name={K_{\text{hom3}}}]
+    B &\coloneqq \mathbb{S}^1 \vee \mathbb{S}^1 \vee \mathbb{S}^1 \\
+    c &\coloneqq \mathbb{S}^1 \\
+    H &\coloneqq \Homotopy(B, c)
+  \end{assemble}
+
+  % 4. Planar 3-boundary perforated plate + arch handle (Sigma_{1,1})
+  \begin{assemble}[name={K_{\text{plt}}}]
+    c_0, c_1, c_2 &\coloneqq \mathbb{S}^1 \\
+    P &\coloneqq \Plate(c_0, c_1, c_2) \\
+    A &\coloneqq \Arch(c_1^{-1}, c_2^{-1})
+  \end{assemble}
+
+  % 5. Curved 5-boundary hub tile (Sigma_{0,5})
+  \begin{assemble}[name={K_{\text{hub5}}}]
+    c_1, c_2, c_3, c_4, c_5 &\coloneqq \mathbb{S}^1 \\
+    S &\coloneqq \Hub(c_1, c_2, c_3, c_4, c_5)
+  \end{assemble}
+
+  % 6. Curved genus-1 3-boundary hub tile (Sigma_{1,3})
+  \begin{assemble}[name={K_{\text{hub13}}}]
+    c_1, c_2, c_3 &\coloneqq \mathbb{S}^1 \\
+    S &\coloneqq \Hub[genus=1](c_1, c_2, c_3)
+  \end{assemble}
+
+  \begin{panel}[title={Wedge-Boundary 2D Cap}, caption={$\partial W = \mathbb{S}^1 \vee \mathbb{S}^1$ ($\chi = 0$)}]
+    &\Render(K_{\text{wed}})
+  \end{panel}
+
+  \begin{panel}[title={Homotopy Cobordism $2 \to 1$}, caption={$\mathbb{S}^1 \vee \mathbb{S}^1 \rightsquigarrow \mathbb{S}^1$ ($\chi = -1$)}]
+    &\Render(K_{\text{hom}})
+  \end{panel}
+
+  \begin{panel}[title={3-Petal Bouquet Homotopy}, caption={$\mathbb{S}^1 \vee \mathbb{S}^1 \vee \mathbb{S}^1 \rightsquigarrow \mathbb{S}^1$ ($\chi = -2$)}]
+    &\Render(K_{\text{hom3}})
+  \end{panel}
+
+  \begin{panel}[title={Planar 3-Boundary Plate + Arch}, caption={$\operatorname{Plate}(c_0, c_1, c_2) \cup \operatorname{Arch} \cong \Sigma_{1,1}$ ($\chi = -1$)}]
+    &\Render(K_{\text{plt}})
+  \end{panel}
+
+  \begin{panel}[title={Curved 5-Boundary Hub}, caption={$\operatorname{Hub}(c_1, \dots, c_5) \cong \Sigma_{0,5}$ ($\chi = -3$)}]
+    &\Render(K_{\text{hub5}})
+  \end{panel}
+
+  \begin{panel}[title={Genus-1 3-Boundary Hub}, caption={$\operatorname{Hub}_{g=1}(c_1, c_2, c_3) \cong \Sigma_{1,3}$ ($\chi = -3$)}]
+    &\Render(K_{\text{hub13}})
+  \end{panel}
+\end{topofigure}

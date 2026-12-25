@@ -1,0 +1,65 @@
+\begin{topofigure}[layout=1x4]
+  % X: Torus with 4 meridian disks (meridian cuts distributed evenly around T)
+  \begin{construct}[name=X]
+    T &\coloneqq \mathbb{T}^2 \\
+    D_1, D_2, D_3, D_4 &\coloneqq \Disk \\
+    &\MeridianCut(D_1, T) \\
+    &\MeridianCut(D_2, T) \\
+    &\MeridianCut(D_3, T) \\
+    &\MeridianCut(D_4, T)
+  \end{construct}
+
+  % Y: Cyclic tangency graph of 4 spheres
+  \begin{construct}[name=Y]
+    S_1, S_2, S_3, S_4 &\coloneqq \mathbb{S}^2 \\
+    &\Tangent(S_1, S_2) \\
+    &\Tangent(S_2, S_3) \\
+    &\Tangent(S_3, S_4) \\
+    &\Tangent(S_4, S_1)
+  \end{construct}
+
+  % Z: Linear tangency chain of 4 spheres + obstacle-avoiding 1-cell arc joining ends
+  \begin{construct}[name=Z]
+    S_1, S_2, S_3, S_4 &\coloneqq \mathbb{S}^2 \\
+    e &\coloneqq \Arc \\
+    &\Tangent(S_1, S_2) \\
+    &\Tangent(S_2, S_3) \\
+    &\Tangent(S_3, S_4) \\
+    &\Connect(e, S_1, S_4) \\
+    &\Outside(e, S_1, S_2, S_3, S_4)
+  \end{construct}
+
+  % W: Wedge of 4 spheres and 1 circle at shared point x_0
+  \begin{construct}[name=W]
+    S_1, S_2, S_3, S_4 &\coloneqq \mathbb{S}^2 \\
+    \gamma &\coloneqq \mathbb{S}^1 \\
+    x_0 &\coloneqq \Point \\
+    &\Tangent(S_1, x_0) \\
+    &\Tangent(S_2, x_0) \\
+    &\Tangent(S_3, x_0) \\
+    &\Tangent(S_4, x_0) \\
+    &\Pin(\gamma, x_0)
+  \end{construct}
+
+  \begin{topodraw}
+    &\Arrow(X, Y) \\
+    &\Arrow(Z, Y) \\
+    &\Arrow(Z, W)
+  \end{topodraw}
+
+  \begin{panel}[caption={$X$}]
+    &\Render(X)
+  \end{panel}
+
+  \begin{panel}[caption={$Y$}]
+    &\Render(Y)
+  \end{panel}
+
+  \begin{panel}[caption={$Z$}]
+    &\Render(Z)
+  \end{panel}
+
+  \begin{panel}[caption={$W$}]
+    &\Render(W)
+  \end{panel}
+\end{topofigure}

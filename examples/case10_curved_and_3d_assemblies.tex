@@ -1,0 +1,50 @@
+\begin{topofigure}[layout=1x4]
+  % 1. Torus assembled from 3 curved cylinder tubes in a ring
+  \begin{assemble}[name={T_{\text{ring}}}]
+    c_1, c_2, c_3 &\coloneqq \mathbb{S}^1 \\
+    T_1 &\coloneqq \Tube(c_1, c_2^{-1}) \\
+    T_2 &\coloneqq \Tube(c_2, c_3^{-1}) \\
+    T_3 &\coloneqq \Tube(c_3, c_1^{-1})
+  \end{assemble}
+
+  % 2. Torus assembled from 1 Pair-of-Pants + 1 Arch handle + 1 Dome cap
+  \begin{assemble}[name={T_{\text{arch}}}]
+    c_1, c_2, c_3 &\coloneqq \mathbb{S}^1 \\
+    P &\coloneqq \Pants(c_1, c_2, c_3) \\
+    H &\coloneqq \Arch(c_1^{-1}, c_2^{-1}) \\
+    D &\coloneqq \Dome(c_3^{-1})
+  \end{assemble}
+
+  % 3. Genus-2 surface assembled from 2 Pairs-of-Pants glued along 3 seam circles
+  \begin{assemble}[name={S_{\text{pants}}}]
+    c_1, c_2, c_3 &\coloneqq \mathbb{S}^1 \\
+    P_1 &\coloneqq \Pants(c_1, c_2, c_3) \\
+    P_2 &\coloneqq \Pants(c_1^{-1}, c_2^{-1}, c_3^{-1})
+  \end{assemble}
+
+  % 4. Two-chamber curved 3-complex: Dome + Cone + Interior Disk + 2 3-Balls
+  \begin{assemble}[name={K_{\text{ice}}}]
+    c &\coloneqq \mathbb{S}^1 \\
+    D &\coloneqq \Dome(c) \\
+    M &\coloneqq \FlatDisk(c^{-1}) \\
+    K &\coloneqq \Cone(c^{-1}) \\
+    B_1 &\coloneqq \Ball(D, M) \\
+    B_2 &\coloneqq \Ball(K, M)
+  \end{assemble}
+
+  \begin{panel}[title={3-Tube Ring Torus $\mathbb{T}^2$}, caption={3 Curved Tubes ($\chi = 0$)}]
+    &\Render(T_{\text{ring}})
+  \end{panel}
+
+  \begin{panel}[title={Pants + Arch + Dome $\cong \mathbb{T}^2$}, caption={1-Handle Attachment ($\chi = 0$)}]
+    &\Render(T_{\text{arch}})
+  \end{panel}
+
+  \begin{panel}[title={2 Pairs of Pants $\cong \Sigma_2$}, caption={Theta Gluing ($\chi = -2$)}]
+    &\Render(S_{\text{pants}})
+  \end{panel}
+
+  \begin{panel}[title={Curved 2-Chamber 3-Complex}, caption={Dome + Cone + Disk + 2 Balls}]
+    &\Render(K_{\text{ice}})
+  \end{panel}
+\end{topofigure}

@@ -1,0 +1,36 @@
+\begin{topofigure}[layout=2x2]
+  \begin{topodraw}
+    % 1. Arbitrary (p,q) simple closed curve on embedded torus T^2
+    M &\coloneqq \Embed[layout=standard](\mathbb{T}^2, \mathbb{R}^3) \\
+    \gamma_{3,4} : \TwoSidedCurve &\coloneqq \Curve(M, 3, 4) \\
+    % 2. Arbitrary Artin braids & general 3D Alexander braid closure (zero knot/link catalogs!)
+    \beta_1 : \SpatialGraph &\coloneqq \Braid[strands=3]\langle \sigma_1, \sigma_2^{-1}, \sigma_1, \sigma_2^{-1} \rangle \\
+    \beta_3 : \SpatialGraph &\coloneqq \Braid[strands=3]\langle \sigma_1, \sigma_2^{-1}, \sigma_1, \sigma_2^{-1}, \sigma_1, \sigma_2^{-1} \rangle \\
+    L_{\text{bor}} &\coloneqq \BraidClosure(\beta_3) \\
+    % 3. General torus knot + mirror + 1D connected sum T(2,3) # m(T(2,3))
+    K_R &\coloneqq \TorusKnot(2, 3) \\
+    K_L &\coloneqq \Mirror(K_R) \\
+    K_{\text{sq}} &\coloneqq K_R \conn K_L
+  \end{topodraw}
+
+  \begin{panel}[title={$(3,4)$-Torus Curve $T(3,4) \subset \mathbb{T}^2$}]
+    &\Render[role=context](M) \\
+    &\Render[role=emphasis, tag=torus_knot](\gamma_{3,4}) \\
+    &\Annotate(\gamma_{3,4}, \text{$T(3,4)$})
+  \end{panel}
+
+  \begin{panel}[title={Open Artin Braid $\beta_1 = \sigma_1\sigma_2^{-1}\sigma_1\sigma_2^{-1} \in B_3$}]
+    &\Render[role=primary](\beta_1) \\
+    &\Annotate(\beta_1, \text{$\beta_1 \in B_3$})
+  \end{panel}
+
+  \begin{panel}[title={General 3D Braid Closure $\widehat{(\sigma_1\sigma_2^{-1})^3}$ (3 Components)}]
+    &\Render[role=primary](L_{\text{bor}}) \\
+    &\Annotate(L_{\text{bor}}, \text{$\widehat{\beta_3}$})
+  \end{panel}
+
+  \begin{panel}[title={Connected Sum $T(2,3) \# \overline{T(2,3)}$}]
+    &\Render[role=primary](K_{\text{sq}}) \\
+    &\Annotate(K_{\text{sq}}, \text{$T(2,3) \# \overline{T(2,3)}$})
+  \end{panel}
+\end{topofigure}

@@ -1,16 +1,27 @@
 // ============================================================================
-// TopoDraw v1.1 — Main Language Grammar (Lark LALR(1) + Contextual Lexer)
+// TopoDraw v2.0 — Main Language Grammar (Lark LALR(1) + Contextual Lexer)
 // Zero Left Recursion | Dual-Mode Valid-LaTeX-is-Valid-Topo
+// Route A: Compositional Primitives + Spatial-Topological Constraint Blocks
 // ============================================================================
 
 start: unit+
 
 ?unit: topodraw_block
+     | construct_block
+     | assemble_block
      | topofigure_block
 
 topodraw_block: BEGIN_TOPODRAW opt_clause? stmt_list? END_TOPODRAW
 
-topofigure_block: BEGIN_TOPOFIGURE opt_clause? topodraw_block* panel_block+ END_TOPOFIGURE
+construct_block: BEGIN_CONSTRUCT opt_clause? stmt_list? END_CONSTRUCT
+
+assemble_block: BEGIN_ASSEMBLE opt_clause? stmt_list? END_ASSEMBLE
+
+topofigure_block: BEGIN_TOPOFIGURE opt_clause? shared_block* panel_block+ END_TOPOFIGURE
+
+?shared_block: topodraw_block
+             | construct_block
+             | assemble_block
 
 panel_block: BEGIN_PANEL opt_clause? stmt_list? END_PANEL
 
@@ -31,11 +42,16 @@ opt_item: OPT_KEY (EQUALS opt_val)?
 stmt_list: stmt (STMT_SEP stmt)* STMT_SEP?
 
 ?stmt: directive_stmt
+     | constraint_stmt
      | binding_stmt
 
 directive_stmt: VIEW_MACRO opt_clause? LPAR arg_list? RPAR
 
-binding_stmt: lvalue type_annot? ASSIGN expr
+constraint_stmt: CONSTRAINT_MACRO opt_clause? LPAR arg_list? RPAR
+
+binding_stmt: lvalue_list type_annot? ASSIGN expr
+
+lvalue_list: lvalue (COMMA lvalue)*
 
 lvalue: IDENT_BASE lvalue_suffix?
 
@@ -54,7 +70,7 @@ type_arg_list: type_arg (COMMA type_arg)*
 // ----------------------------------------------------------------------------
 // Expressions (Strict Precedence Climbing, Zero Left Recursion)
 // Lowest -> Highest:
-//   \sim < \setminus < \#,\sqcup < \times < \circ < Unary < Postfix < Primary
+//   \sim < \setminus < \#,\sqcup,\vee < \times < \circ < Unary < Postfix < Primary
 // ----------------------------------------------------------------------------
 
 ?expr: equiv_expr
@@ -88,16 +104,17 @@ type_arg_list: type_arg (COMMA type_arg)*
              | postfix_expr LPAR arg_list? RPAR       -> post_call
              | postfix_expr LANGLE arg_list RANGLE    -> post_angle_call
 
-?primary: OP_MACRO opt_clause?      -> prim_op
-        | BB_SYMBOL                 -> prim_bb
-        | SIGMA_SYMBOL              -> prim_sigma
-        | IDENT_BASE                -> prim_ident
-        | NUMBER                    -> prim_number
-        | TEXT_LIT                  -> prim_text
-        | LSET arg_list? RSET       -> prim_set
-        | LANGLE arg_list RANGLE    -> prim_tuple
-        | LSQB expr COMMA expr RSQB -> prim_interval
-        | LPAR expr RPAR            -> prim_paren
+?primary: OP_MACRO opt_clause?            -> prim_op
+        | BB_SYMBOL                       -> prim_bb
+        | SIGMA_SYMBOL                    -> prim_sigma
+        | IDENT_BASE                      -> prim_ident
+        | NUMBER                          -> prim_number
+        | TEXT_LIT                        -> prim_text
+        | LSET arg_list? RSET             -> prim_set
+        | LANGLE arg_list RANGLE          -> prim_tuple
+        | LSQB expr COMMA expr RSQB       -> prim_interval
+        | LPAR expr COMMA arg_list RPAR   -> prim_paren_tuple
+        | LPAR expr RPAR                  -> prim_paren
 
 arg_list: expr (COMMA expr)*
 
@@ -110,6 +127,10 @@ script_arg: LBRACE arg_list RBRACE  -> script_braced
 
 BEGIN_TOPODRAW.5:   /\\begin\{topodraw\}/
 END_TOPODRAW.5:     /\\end\{topodraw\}/
+BEGIN_CONSTRUCT.5:  /\\begin\{construct\}/
+END_CONSTRUCT.5:    /\\end\{construct\}/
+BEGIN_ASSEMBLE.5:   /\\begin\{assemble\}/
+END_ASSEMBLE.5:     /\\end\{assemble\}/
 BEGIN_TOPOFIGURE.5: /\\begin\{topofigure\}/
 END_TOPOFIGURE.5:   /\\end\{topofigure\}/
 BEGIN_PANEL.5:      /\\begin\{panel\}/
@@ -136,14 +157,17 @@ RANGLE.4:           /\\rangle(?![A-Za-z])/
 BB_SYMBOL.5: /\\mathbb\{R\}\\mathrm\{P\}|\\mathbb\{RP\}|\\mathbb\{R\}P(?![A-Za-z])|\\mathbb\{[RSTDBIKM]\}/
 SIGMA_SYMBOL.4: /\\Sigma(?![A-Za-z])/
 
-// Built-in Topological Operators (sorted longest-first with word boundary)
-OP_MACRO.4: /\\(?:LatticeTriangulate|DeformationRetract|MinimalCrossing|PlanarDiagram|BraidClosure|GeodesicMesh|MeridianDisk|SurfaceGraph|KleinBottle|Triangulate|MobiusBand|PantsGraph|DualGraph|TorusKnot|TorusLink|Longitude|Meridian|Puncture|Geodesic|Vertices|Quotient|CapDisk|Annulus|Equator|Immerse|Polygon|Surgery|SelfInt|Attach|Bridge|Mirror|Points|Braid|Cover|Embed|Edges|Faces|Pants|Point|Relax|Spine|Waist|Curve|Core|Cuff|Dehn|Glue|Knot|Lift|Link|Cut)(?![A-Za-z])/
+// Generalizable Topological Operators (sorted longest-first with word boundary)
+OP_MACRO.4: /\\(?:LatticeTriangulate|CoveringGraph|PlanarDiagram|BraidClosure|GeodesicMesh|SurfaceGraph|KleinBottle|Triangulate|MobiusBand|PantsGraph|Thickening|DualGraph|TorusKnot|TorusLink|Longitude|WedgeDome|PinchTube|Meridian|Puncture|Geodesic|Vertices|EdgeLoop|Cylinder|FlatDisk|Skeleton|WedgeCap|Homotopy|CapDisk|Annulus|Equator|Immerse|Polygon|Surgery|SelfInt|Bridge|Mirror|Points|Vertex|Saddle|Braid|Embed|Edges|Faces|Graph|Pants|Point|Relax|Waist|Curve|Strip|Solid|Patch|Plate|Core|Cuff|Dehn|Disk|Glue|Dome|Cone|Tube|Arch|Quad|Face|Loop|Edge|Ball|Arc|Cut|Tri|Hub)(?![A-Za-z])/
+
+// Universal Spatial & Topological Constraint Predicates (Route A)
+CONSTRAINT_MACRO.4: /\\(?:MeridianCut|Disjoint|Tangent|Outside|Connect|Inside|CoreIn|Thread|Link|Pin|On)(?![A-Za-z])/
 
 // Semantic View Directives
 VIEW_MACRO.4: /\\(?:Annotate|Render|Export|Focus|Arrow)(?![A-Za-z])/
 
 // Static Type Annotation Names
-TYPE_MACRO.4: /\\(?:SimpleClosedCurve|TwoSidedCurve|OneSidedCurve|CurveManifold|Triangulation|SpatialGraph|CWComplex|Manifold|Surface)(?![A-Za-z])/
+TYPE_MACRO.4: /\\(?:SimpleClosedCurve|TwoSidedCurve|OneSidedCurve|CurveManifold|Triangulation|SpatialGraph|CellComplex|Assembly|Manifold|Surface)(?![A-Za-z])/
 
 // Text / mathrm labels (supports up to 3 levels of nested braces)
 TEXT_LIT.4: /\\(?:text|mathrm)\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/

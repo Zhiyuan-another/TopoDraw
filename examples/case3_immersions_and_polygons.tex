@@ -1,0 +1,34 @@
+\begin{topofigure}[layout=1x3]
+  \begin{topodraw}
+    % 1. Klein bottle via fundamental polygon -> figure-8 immersion + Möller self-intersection
+    K : \Surface &\coloneqq \Polygon\langle a, b, a, b^{-1} \rangle \\
+    K_{\text{imm}} &\coloneqq \Immerse[model=figure_8](K, \mathbb{R}^3) \\
+    \Gamma_K : \SpatialGraph &\coloneqq \SelfInt(K_{\text{imm}}) \\
+    % 2. Real projective plane RP^2 -> Boy's surface immersion + Möller double curve & triple point
+    P : \Surface &\coloneqq \mathbb{R}P^2 \\
+    P_{\text{boy}} &\coloneqq \Immerse[model=boys_surface](P, \mathbb{R}^3) \\
+    \Gamma_P : \SpatialGraph &\coloneqq \SelfInt(P_{\text{boy}}) \\
+    % 3. Arbitrary gluing words: Dyck's surface N_{3,0} (6-gon) vs. orientable genus-2 octagon
+    D : \Surface &\coloneqq \Polygon\langle a, a, b, b, c, c \rangle \\
+    H : \Surface &\coloneqq \Polygon\langle a_1, b_1, a_1^{-1}, b_1^{-1}, a_2, b_2, a_2^{-1}, b_2^{-1} \rangle
+  \end{topodraw}
+
+  \begin{panel}[title={Figure-8 Klein Bottle \& Möller $\Gamma_K$}]
+    &\Render[role=context](K_{\text{imm}}) \\
+    &\Render[role=emphasis, tag=self_int](\Gamma_K) \\
+    &\Annotate(\Gamma_K, \text{$\Gamma_K$})
+  \end{panel}
+
+  \begin{panel}[title={Boy's Surface $\mathbb{R}P^2 \looparrowright \mathbb{R}^3$ \& Triple Point}]
+    &\Render[role=context](P_{\text{boy}}) \\
+    &\Render[role=emphasis, tag=self_int](\Gamma_P) \\
+    &\Annotate(\Gamma_P, \text{$\Gamma_P$})
+  \end{panel}
+
+  \begin{panel}[title={Fundamental Polygons: $N_{3,0}$ vs. $\Sigma_2$}]
+    &\Render[role=primary, tag=nonorientable_poly](D) \\
+    &\Render[role=auxiliary, tag=orientable_poly](H) \\
+    &\Annotate(D, \text{$N_{3,0}$}) \\
+    &\Annotate(H, \text{$\Sigma_2$})
+  \end{panel}
+\end{topofigure}

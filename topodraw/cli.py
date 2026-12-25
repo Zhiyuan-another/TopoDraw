@@ -1,4 +1,4 @@
-"""Command-line compiler `topodrawc` for TopoDraw v1.1 (Stages 1, 2 & 3)."""
+"""Command-line compiler `topodrawc` for TopoDraw v2.0 (Stages 1, 2 & 3)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from . import __version__
 from .errors import TopoDrawError
 from .lowering import compile_source
 from .parser import parse_style
@@ -18,7 +19,7 @@ from .renderer import export_svg, export_tikz, render_ir_figure
 
 
 _ENV_BLOCK_RE = re.compile(
-    r"\\begin\{topofigure\}[\s\S]*?\\end\{topofigure\}|\\begin\{topodraw\}[\s\S]*?\\end\{topodraw\}"
+    r"\\begin\{topofigure\}[\s\S]*?\\end\{topofigure\}|\\begin\{topodraw\}[\s\S]*?\\end\{topodraw\}|\\begin\{construct\}[\s\S]*?\\end\{construct\}|\\begin\{assemble\}[\s\S]*?\\end\{assemble\}"
 )
 _INPUT_RE = re.compile(r"\\input\{([^}]+)\}")
 
@@ -31,16 +32,21 @@ def _normalize_detokenized_tex(text: str) -> str:
 
 
 def extract_topodraw_blocks(text: str, base_dir: Optional[Path] = None) -> List[Tuple[str, Optional[Path]]]:
-    """Extract all top-level topofigure/topodraw blocks from a standalone file or full LaTeX paper."""
+    """Extract all top-level topofigure/topodraw/construct/assemble blocks from a standalone file or full LaTeX paper."""
     stripped = text.strip()
-    if stripped.startswith("\\begin{topofigure}") or stripped.startswith("\\begin{topodraw}"):
+    if (
+        stripped.startswith("\\begin{topofigure}")
+        or stripped.startswith("\\begin{topodraw}")
+        or stripped.startswith("\\begin{construct}")
+        or stripped.startswith("\\begin{assemble}")
+    ):
         return [(text, base_dir)]
 
     # Expand simple \input{...} references inside a paper while preserving each file's base_dir
     blocks: List[Tuple[str, Optional[Path]]] = []
-    # Scan token-by-token: match either \input{...} or topodraw/topofigure environment
+    # Scan token-by-token: match either \input{...} or topodraw/construct/assemble/topofigure environment
     combined = re.compile(
-        r"(?P<env>\\begin\{topofigure\}[\s\S]*?\\end\{topofigure\}|\\begin\{topodraw\}[\s\S]*?\\end\{topodraw\})"
+        r"(?P<env>\\begin\{topofigure\}[\s\S]*?\\end\{topofigure\}|\\begin\{topodraw\}[\s\S]*?\\end\{topodraw\}|\\begin\{construct\}[\s\S]*?\\end\{construct\}|\\begin\{assemble\}[\s\S]*?\\end\{assemble\})"
         r"|(?P<inp>\\input\{([^}]+)\})"
     )
     # Strip commented lines so commented-out examples are not compiled
@@ -178,7 +184,7 @@ def _cmd_precompile(args: argparse.Namespace) -> int:
     raw = paper.read_text(encoding="utf-8")
     blocks = extract_topodraw_blocks(raw, base_dir=paper.parent)
     if not blocks:
-        print(f"No topodraw/topofigure environments found in {paper}")
+        print(f"No topodraw/construct/assemble/topofigure environments found in {paper}")
         return 0
 
     cache_dir = (paper.parent / args.cache_dir).resolve()
@@ -201,7 +207,13 @@ def _cmd_precompile(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="topodrawc",
-        description="TopoDraw v1.1 LaTeX-native geometric topology compiler (Stages 1, 2 & 3)",
+        description="TopoDraw v2.0 LaTeX-native geometric topology compiler (Stages 1, 2 & 3)",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -216,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     p_style.add_argument("input", type=Path)
 
     p_render = sub.add_parser("render", help="Compile LaTeX TopoDraw source into a rendered diagram (SVG/TikZ/PDF/PNG)")
-    p_render.add_argument("input", type=Path, help="Input .tex file containing topodraw/topofigure source")
+    p_render.add_argument("input", type=Path, help="Input .tex file containing topodraw/construct/assemble/topofigure source")
     p_render.add_argument("-o", "--output", type=Path, default=None, help="Output file (.svg, .tex, .pdf, or .png)")
     p_render.add_argument("-f", "--format", choices=["svg", "tikz", "pdf", "png"], default=None)
     p_render.add_argument("--style", type=str, default=None, help="Override style preset (e.g. modern_shaded, immersion_xray, hatcher_bw)")
@@ -226,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     p_render.add_argument("--dpi", type=int, default=220, help="DPI for PNG output")
     p_render.add_argument("--asset-dir", type=Path, default=None, help="Directory for TikZ shading assets")
 
-    p_pre = sub.add_parser("precompile", help="Precompile all topodraw/topofigure blocks in a LaTeX paper for mode=render")
+    p_pre = sub.add_parser("precompile", help="Precompile all topodraw/construct/assemble/topofigure blocks in a LaTeX paper for mode=render")
     p_pre.add_argument("input", type=Path, help="Main LaTeX paper .tex file")
     p_pre.add_argument("--cache-dir", type=str, default=".topodraw-cache", help="Cache directory relative to paper")
     p_pre.add_argument("--jobname", type=str, default=None, help="Override LaTeX \\jobname")

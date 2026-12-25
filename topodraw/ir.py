@@ -1,4 +1,4 @@
-"""Zero-3D Topological Intermediate Representation (TIR v1.1) dataclasses."""
+"""Zero-3D Topological Intermediate Representation (TIR v2.0) dataclasses."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class OpenBoundaryRef:
 
 @dataclass
 class PantsDecompositionGraph:
-    base_topology: str  # "pants_assembly" | "sphere" | "torus" | "disk" | "annulus"
+    base_topology: str  # "pants_assembly" | "sphere" | "torus" | "disk" | "annulus" | "mobius" | "nonorientable"
     pants: List[PantNode] = field(default_factory=list)
     seams: List[SeamEdge] = field(default_factory=list)
     open_boundaries: List[OpenBoundaryRef] = field(default_factory=list)
@@ -74,25 +74,34 @@ class LatticeQuotient:
 
 
 @dataclass
-class IRSurface:
-    id: str
-    invariants: SurfaceInvariants
-    repr_format: str  # "PantsDecompositionGraph" | "SignHalfEdgeMesh" | "LatticeQuotient"
-    repr_data: Any
+class HandleGraphSpec:
+    """Pure combinatorial multigraph G = (V, E) whose thickening produces a genus-g surface."""
+
+    num_vertices: int
+    edges: List[Tuple[int, int]]  # 0-indexed vertex pairs (u, v); u == v is a self-loop
+    cut_edges: List[int] = field(default_factory=list)  # 0-indexed edge indices highlighted/lifted
     components: int = 1
-    kind: str = "Surface"
+    betti_1: int = 0
+    euler_char: int = 1
+    covering_sheets: Optional[int] = None
+    sheet_of_vertex: Optional[List[int]] = None
 
 
 @dataclass
-class IRManifold3D:
+class IRCombinatorialGraph:
     id: str
-    topology: str  # "ball3" | "solid_torus" | "product3"
-    orientable: bool = True
-    closed: bool = False
-    boundary_count: int = 1
-    genus: int = 0
-    euler_char: int = 1
-    kind: str = "Manifold3D"
+    graph: HandleGraphSpec
+    kind: str = "CombinatorialGraph"
+
+
+@dataclass
+class IRSurface:
+    id: str
+    invariants: SurfaceInvariants
+    repr_format: str  # "PantsDecompositionGraph" | "SignHalfEdgeMesh" | "LatticeQuotient" | "HandleGraph"
+    repr_data: Any
+    components: int = 1
+    kind: str = "Surface"
 
 
 @dataclass
@@ -112,33 +121,10 @@ class IRCurveOnSurface:
     dehn_thurston: List[DehnThurstonCoord] = field(default_factory=list)
     relax_flow: str = "none"
     slope: Optional[Tuple[int, int]] = None
-    curve_kind: str = "canonical"  # "canonical" | "equator" | "meridian" | "longitude" | "waist" | "cuff" | "core" | "slope"
-    placement: Optional[str] = None  # e.g. "left" | "right" | "top" | "bottom" | "horizontal" | "vertical"
-    multiplicity: int = 1
-    kind: str = "CurveOnSurface"
-
-
-@dataclass
-class IRSubmanifoldDisk:
-    id: str
-    host_surface: str
-    handle_index: int = 1
+    curve_kind: str = "canonical"  # "canonical" | "meridian" | "longitude" | "waist" | "cuff" | "core" | "bridge" | "equator" | "edge_loop"
+    edge_indices: List[int] = field(default_factory=list)  # For curve_kind == "edge_loop" on HandleGraph surfaces
     placement: Optional[str] = None
-    multiplicity: int = 1
-    kind: str = "SubmanifoldDisk"
-
-
-@dataclass
-class IRCWComplex:
-    id: str
-    cw_kind: str  # "wedge" | "cell_attachment" | "quotient"
-    euler_char: int
-    components: List[Dict[str, Any]] = field(default_factory=list)
-    base_entity: Optional[str] = None
-    attached_entities: List[str] = field(default_factory=list)
-    collapsed_entity: Optional[str] = None
-    params: Dict[str, Any] = field(default_factory=dict)
-    kind: str = "CWComplex"
+    kind: str = "CurveOnSurface"
 
 
 @dataclass
@@ -176,8 +162,6 @@ class IRRealization:
     template_id: str
     template_params: Dict[str, Any] = field(default_factory=dict)
     self_intersections: List[SelfIntersectionLocus] = field(default_factory=list)
-    container: Optional[str] = None
-    spatial_relation: str = "standard"  # "standard" | "nested" | "boundary_of" | "tangent_ring" | "tangent_chain"
     kind: str = "Realization"
 
 
@@ -187,7 +171,6 @@ class IRComplement3D:
     ambient: str
     obstacle: str
     components: List[Dict[str, Any]]
-    container: Optional[str] = None
     kind: str = "Complement3D"
 
 
@@ -239,9 +222,8 @@ class IRBraid:
 @dataclass
 class IRKnotLink:
     id: str
-    family: str  # "prime_knot" | "torus_knot" | "torus_link" | "classic_link" | "composite_knot" | "braid_closure" | "split_link"
+    family: str  # "torus_knot" | "torus_link" | "braid_closure" | "composite_knot"
     name: str
-    rolfsen: Optional[str]
     components: int
     crossing_number: int
     chirality: int = 1
@@ -261,13 +243,139 @@ class IRKnotLink:
 class IRPlanarDiagram:
     id: str
     source_graph: str
-    minimized: bool
     crossing_number: int
     vertices: List[Dict[str, Any]]
     crossings: List[PDCrossing]
     faces: List[List[int]]
     diagram_spec: Dict[str, Any] = field(default_factory=dict)
     kind: str = "PlanarDiagram"
+
+
+# ============================================================================
+# Route A: Zero-3D Declarative Spatial-Topological Constraint Assembly
+# ============================================================================
+
+
+@dataclass
+class IRAssemblyMember:
+    member_id: str
+    symbol: str
+    prim_kind: str  # "sphere" | "torus" | "surface" | "disk" | "circle" | "arc" | "point"
+    params: Dict[str, Any] = field(default_factory=dict)
+    role: Optional[str] = None  # Explicit override from \Render[role=...]; None -> automatic semantic default
+    tags: List[str] = field(default_factory=list)
+    label_latex: Optional[str] = None
+
+
+@dataclass
+class IRSpatialConstraint:
+    kind: str  # "inside" | "outside" | "disjoint" | "tangent" | "on" | "pin" | "connect" | "core_in" | "thread" | "link" | "meridian_cut"
+    args: List[str]  # member_ids
+    options: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class IRConstraintAssembly:
+    """Zero-3D declarative assembly of topological primitives + spatial/topological constraints."""
+
+    id: str
+    name: Optional[str] = None
+    members: List[IRAssemblyMember] = field(default_factory=list)
+    constraints: List[IRSpatialConstraint] = field(default_factory=list)
+    kind: str = "ConstraintAssembly"
+
+
+# ============================================================================
+# CW-Like Cellular Building-Block Complex (Zero-3D 0/1/2/3-Skeleton IR)
+# ============================================================================
+
+
+@dataclass
+class IRCellVertex:
+    cell_id: str
+    symbol: str
+    implicit: bool = False
+    role: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
+    label_latex: Optional[str] = None
+
+
+@dataclass
+class IRCellEdge:
+    cell_id: str
+    symbol: str
+    edge_kind: str  # "edge" | "arc" | "loop" | "circle"
+    src: Optional[str] = None
+    dst: Optional[str] = None
+    role: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
+    label_latex: Optional[str] = None
+
+
+@dataclass
+class IRCellFace:
+    cell_id: str
+    symbol: str
+    tile_kind: str  # "tri" | "quad" | "face" | "flat_disk" | "annulus" | "dome" | "cone" | "strip" | "saddle" | "tube" | "arch" | "pants" | "wedge_cap" | "homotopy" | "hub" | "plate"
+    is_curved: bool
+    topology: str  # "disk" | "wedge_disk" | "cone" | "annulus" | "homotopy" | "pants" | "surface_nb"
+    boundaries: List[List[Tuple[str, int]]]  # list of oriented edge cycles
+    apex: Optional[str] = None
+    genus: int = 0
+    orientation_sign: int = 1
+    is_interior: bool = False
+    is_self_glued: bool = False
+    role: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
+    label_latex: Optional[str] = None
+
+
+@dataclass
+class IRCellSolid:
+    cell_id: str
+    symbol: str
+    solid_kind: str  # "ball" | "solid"
+    boundary_faces: List[str]
+    boundary_chi: int = 2
+    boundary_genus: int = 0
+    role: Optional[str] = None
+    tags: List[str] = field(default_factory=list)
+    label_latex: Optional[str] = None
+
+
+@dataclass
+class CellComplexInvariants:
+    dim: int
+    orientable: bool
+    closed: bool
+    f_vector: Tuple[int, int, int, int]
+    euler_char: int
+    components: int
+    boundary_components: int
+
+
+@dataclass
+class IRCellComplex:
+    """Zero-3D cellular building-block complex (\\begin{assemble} ... \\end{assemble})."""
+
+    id: str
+    name: Optional[str] = None
+    vertices: List[IRCellVertex] = field(default_factory=list)
+    edges: List[IRCellEdge] = field(default_factory=list)
+    faces: List[IRCellFace] = field(default_factory=list)
+    solids: List[IRCellSolid] = field(default_factory=list)
+    invariants: Optional[CellComplexInvariants] = None
+    kind: str = "CellComplex"
+
+
+@dataclass
+class IRSkeletonView:
+    """View of the k-skeleton (0 <= k <= 3) of an IRCellComplex."""
+
+    id: str
+    source_complex: str
+    max_dim: int
+    kind: str = "SkeletonView"
 
 
 @dataclass
@@ -307,7 +415,7 @@ class IRFigure:
 
 @dataclass
 class IRProgram:
-    ir_version: str = "1.1"
+    ir_version: str = "2.0"
     entities: Dict[str, Any] = field(default_factory=dict)
     figures: List[IRFigure] = field(default_factory=list)
 

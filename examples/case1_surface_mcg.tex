@@ -1,0 +1,47 @@
+\begin{topofigure}[layout=1x3]
+  \begin{topodraw}
+    % 1. Orientable surface Sigma_{2,1} (chi = -3) and genus-3 connected sum T^2 # T^2 # T^2
+    S : \Surface &\coloneqq \Sigma_{2,1} \\
+    S_3 : \Surface &\coloneqq \mathbb{T}^2 \conn \mathbb{T}^2 \conn \mathbb{T}^2 \\
+    M_3 &\coloneqq \Embed[layout=standard](S_3, \mathbb{R}^3) \\
+    % 2. Canonical curves on Sigma_{2,1} and Sigma_{3,0}
+    \alpha : \TwoSidedCurve &\coloneqq \Meridian(S, 1) \\
+    \beta  : \TwoSidedCurve &\coloneqq \Longitude(S, 1) \\
+    \delta &\coloneqq \Cuff(S, 1) \\
+    \alpha_1 &\coloneqq \Meridian(M_3, 1) \\
+    \beta_1  &\coloneqq \Longitude(M_3, 1) \\
+    \omega_1 &\coloneqq \Waist(M_3, 1) \\
+    % 3. Right-handed Dehn twists and multi-power twist cancellation
+    \gamma_1 : \SimpleClosedCurve &\coloneqq \Geodesic(\Dehn_{\alpha}(\beta)) \\
+    \gamma_3 : \SimpleClosedCurve &\coloneqq \Geodesic(\Dehn_{\alpha_1}^{3}(\beta_1)) \\
+    \gamma_2 : \SimpleClosedCurve &\coloneqq \Geodesic(\Dehn_{\alpha_1}^{-1}(\gamma_3))
+  \end{topodraw}
+
+  \begin{panel}[title={Canonical Curves $\alpha, \beta, \partial S \subset \Sigma_{2,1}$}]
+    &\Render[role=context](S) \\
+    &\Render[role=auxiliary](\delta) \\
+    &\Render[role=primary, tag=twist_axis](\alpha) \\
+    &\Render[role=emphasis, tag=source_curve](\beta) \\
+    &\Annotate(\alpha, \text{$\alpha$}) \\
+    &\Annotate(\beta, \text{$\beta$}) \\
+    &\Annotate(\delta, \text{$\partial S$})
+  \end{panel}
+
+  \begin{panel}[title={Right-Handed Dehn Twist $T_{\alpha}(\beta)$}]
+    &\Render[role=context](S) \\
+    &\Render[role=auxiliary, tag=twist_axis](\alpha) \\
+    &\Render[role=emphasis, tag=dehn_image](\gamma_1) \\
+    &\Focus(\gamma_1) \\
+    &\Annotate(\alpha, \text{$\alpha$}) \\
+    &\Annotate(\gamma_1, \text{$T_{\alpha}(\beta)$})
+  \end{panel}
+
+  \begin{panel}[title={Connected Sum $\mathbb{T}^2 \# \mathbb{T}^2 \# \mathbb{T}^2$ \& $T_{\alpha_1}^{-1}T_{\alpha_1}^{3}(\beta_1)$}]
+    &\Render[role=context](M_3) \\
+    &\Render[role=auxiliary, tag=waist_curve](\omega_1) \\
+    &\Render[role=emphasis, tag=net_twist](\gamma_2) \\
+    &\Focus(\gamma_2) \\
+    &\Annotate(\omega_1, \text{$\omega_1$}) \\
+    &\Annotate(\gamma_2, \text{$T_{\alpha_1}^{2}(\beta_1)$})
+  \end{panel}
+\end{topofigure}

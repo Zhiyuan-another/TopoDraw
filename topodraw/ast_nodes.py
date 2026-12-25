@@ -1,4 +1,4 @@
-"""Typed AST nodes for TopoDraw source (.tex) and stylesheets (.style)."""
+"""Typed AST nodes for TopoDraw v2.0 source (.tex) and stylesheets (.style)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ class SymbolKey:
 
     Examples:
         S              -> SymbolKey("S", None, 0)
-        G_{\text{flat}} -> SymbolKey("G", "text:flat", 0)
+        G_{\text{tet}} -> SymbolKey("G", "text:tet", 0)
         \alpha_1'      -> SymbolKey("\\alpha", "1", 1)
     """
 
@@ -84,7 +84,7 @@ class SigmaExpr(Expr):
 
 @dataclass(frozen=True)
 class OpMacroExpr(Expr):
-    name: str  # Canonical normalized macro name, e.g. "\Immerse", "\Spine"
+    name: str  # Canonical normalized macro name, e.g. "\Immerse", "\Thickening"
     options: Dict[str, Any] = field(default_factory=dict)
     span: Optional[SourceSpan] = None
 
@@ -118,7 +118,7 @@ class UnaryExpr(Expr):
 
 @dataclass(frozen=True)
 class BinaryExpr(Expr):
-    op: str  # "\sim" | "\setminus" | "\#" | "\sqcup" | "\times" | "\circ"
+    op: str  # "\sim" | "\setminus" | "\#" | "\sqcup" | "\vee" | "\times" | "\circ"
     left: Expr
     right: Expr
     span: Optional[SourceSpan] = None
@@ -149,7 +149,7 @@ class PrimeExpr(Expr):
 class CallExpr(Expr):
     callee: Expr
     args: Tuple[Expr, ...]
-    is_angle: bool = False  # True for \Polygon\langle ... \rangle
+    is_angle: bool = False  # True for \Polygon\langle ... \rangle or \Graph\langle ... \rangle
     span: Optional[SourceSpan] = None
 
 
@@ -167,21 +167,33 @@ class TypeAnnot:
 
 @dataclass(frozen=True)
 class BindingStmt:
-    target: SymbolKey
+    targets: Tuple[SymbolKey, ...]
     value: Expr
     type_annot: Optional[TypeAnnot] = None
     span: Optional[SourceSpan] = None
 
+    @property
+    def target(self) -> SymbolKey:
+        return self.targets[0]
+
 
 @dataclass(frozen=True)
-class DirectiveStmt:
-    macro: str  # "\Render" | "\Annotate" | "\Focus" | "\Export"
+class ConstraintStmt:
+    macro: str  # "\Inside" | "\Outside" | "\Disjoint" | "\Tangent" | "\On" | "\Pin" | "\Connect" | "\CoreIn" | "\Thread" | "\Link" | "\MeridianCut"
     options: Dict[str, Any]
     args: Tuple[Expr, ...]
     span: Optional[SourceSpan] = None
 
 
-Stmt = Union[BindingStmt, DirectiveStmt]
+@dataclass(frozen=True)
+class DirectiveStmt:
+    macro: str  # "\Render" | "\Annotate" | "\Focus" | "\Export" | "\Arrow"
+    options: Dict[str, Any]
+    args: Tuple[Expr, ...]
+    span: Optional[SourceSpan] = None
+
+
+Stmt = Union[BindingStmt, ConstraintStmt, DirectiveStmt]
 
 
 # ============================================================================
@@ -197,21 +209,42 @@ class TopodrawBlock:
 
 
 @dataclass(frozen=True)
+class ConstructBlock:
+    options: Dict[str, Any]
+    statements: Tuple[Stmt, ...]
+    name_symbol: Optional[SymbolKey] = None
+    span: Optional[SourceSpan] = None
+
+
+@dataclass(frozen=True)
+class AssembleBlock:
+    """CW-like cellular building-block assembly (0/1/2/3-skeletons)."""
+
+    options: Dict[str, Any]
+    statements: Tuple[Stmt, ...]
+    name_symbol: Optional[SymbolKey] = None
+    span: Optional[SourceSpan] = None
+
+
+@dataclass(frozen=True)
 class PanelBlock:
     options: Dict[str, Any]
     statements: Tuple[Stmt, ...]
     span: Optional[SourceSpan] = None
 
 
+SharedBlock = Union[TopodrawBlock, ConstructBlock, AssembleBlock]
+
+
 @dataclass(frozen=True)
 class TopofigureBlock:
     options: Dict[str, Any]
-    shared_blocks: Tuple[TopodrawBlock, ...]
+    shared_blocks: Tuple[SharedBlock, ...]
     panels: Tuple[PanelBlock, ...]
     span: Optional[SourceSpan] = None
 
 
-Unit = Union[TopodrawBlock, TopofigureBlock]
+Unit = Union[TopodrawBlock, ConstructBlock, AssembleBlock, TopofigureBlock]
 
 
 @dataclass(frozen=True)

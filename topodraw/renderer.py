@@ -1787,12 +1787,20 @@ def _render_3d_panel(
         curve_exclude: Optional[set[int]] = None
         cull_exclude: Optional[set[int]] = None
         host_idx = mesh_id_to_idx.get(curve.host_surface_id) if curve.host_surface_id else None
-        if transparent_mesh_indices:
+        is_cell_line = ("cell_edge" in curve.tags) or ("cell_seam" in curve.tags)
+        if transparent_mesh_indices and not is_cell_line:
             if host_idx is not None and host_idx in transparent_mesh_indices:
                 rem = transparent_mesh_indices - {host_idx}
                 curve_exclude = rem if rem else None
             else:
                 curve_exclude = transparent_mesh_indices
+        elif transparent_mesh_indices and is_cell_line:
+            # Let translucent solid_shell exterior faces occlude back cell edges so they render dashed!
+            non_shell_trans = {
+                idx for idx in transparent_mesh_indices
+                if "solid_shell" not in eff_meshes[idx].tags
+            }
+            curve_exclude = non_shell_trans if non_shell_trans else None
 
         opaque_indices = {i for i in range(len(eff_meshes)) if i not in transparent_mesh_indices}
         if host_idx is not None and host_idx in opaque_indices and len(opaque_indices) >= 2:
@@ -3268,7 +3276,7 @@ def export_tikz(rfig: RenderedFigure, asset_dir: Optional[Path] = None, asset_pr
         return (H - y) * scale_cm
 
     out: List[str] = [
-        "% Generated automatically by TopoDraw v1.1 (Stage 2 + Stage 3 Vector Backend)",
+        "% Generated automatically by TopoDraw v2.0 (Stage 2 + Stage 3 Vector Backend)",
         r"% Requires: \usepackage{amsmath,amssymb,mathtools,tikz,graphicx}",
         r"\begin{tikzpicture}[x=1cm, y=1cm]",
     ]

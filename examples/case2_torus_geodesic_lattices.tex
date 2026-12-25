@@ -1,0 +1,44 @@
+\begin{topofigure}[layout=1x3]
+  \begin{topodraw}
+    % Shared smoothly embedded flat torus in R^3
+    M &\coloneqq \Embed[layout=standard](\mathbb{T}^2, \mathbb{R}^3) \\
+    % 1. 3x6 lattice with SL(2,Z) shear = +1 (V=18, E=54, F=36, chi=0)
+    \mathcal{T}_1 : \Triangulation &\coloneqq \LatticeTriangulate[m=3, n=6, shear=1, diag=pos](M) \\
+    \mathcal{T}_1' &\coloneqq \Relax[flow=geodesic](\mathcal{T}_1) \\
+    E_1 &\coloneqq \Edges(\mathcal{T}_1') \\
+    V_1 &\coloneqq \Vertices(\mathcal{T}_1') \\
+    % 2. High-shear 4x8 lattice with shear = +2 (V=32, E=96, F=64)
+    \mathcal{T}_2 : \Triangulation &\coloneqq \LatticeTriangulate[m=4, n=8, shear=2, diag=pos](M) \\
+    \mathcal{T}_2' &\coloneqq \GeodesicMesh(\mathcal{T}_2) \\
+    F_2 &\coloneqq \Faces(\mathcal{T}_2') \\
+    E_2 &\coloneqq \Edges(\mathcal{T}_2') \\
+    V_2 &\coloneqq \Vertices(\mathcal{T}_2') \\
+    % 3. Negative-shear 3x5 lattice with shear = -1, diag = neg (V=15, E=45, F=30)
+    \mathcal{T}_3 : \Triangulation &\coloneqq \LatticeTriangulate[m=3, n=5, shear=-1, diag=neg](M) \\
+    \mathcal{T}_3' &\coloneqq \Relax[flow=geodesic](\mathcal{T}_3) \\
+    E_3 &\coloneqq \Edges(\mathcal{T}_3') \\
+    V_3 &\coloneqq \Vertices(\mathcal{T}_3')
+  \end{topodraw}
+
+  \begin{panel}[title={$3 \times 6$ Lattice ($\mathrm{shear} = 1$)}]
+    &\Render[role=primary](M) \\
+    &\Render[role=primary, tag=geodesic_net](E_1) \\
+    &\Render[role=emphasis, tag=tri_nodes](V_1) \\
+    &\Annotate(E_1, \text{$3 \times 6, s = 1$})
+  \end{panel}
+
+  \begin{panel}[title={$4 \times 8$ High-Shear ($\mathrm{shear} = 2$)}]
+    &\Render[role=primary](M) \\
+    &\Render[role=auxiliary, tag=tri_faces](F_2) \\
+    &\Render[role=primary, tag=geodesic_net](E_2) \\
+    &\Render[role=emphasis, tag=tri_nodes](V_2) \\
+    &\Annotate(E_2, \text{$4 \times 8, s = 2$})
+  \end{panel}
+
+  \begin{panel}[title={$3 \times 5$ Negative Shear ($\mathrm{shear} = -1$)}]
+    &\Render[role=primary](M) \\
+    &\Render[role=primary, tag=geodesic_net](E_3) \\
+    &\Render[role=emphasis, tag=tri_nodes](V_3) \\
+    &\Annotate(E_3, \text{$3 \times 5, s = -1$})
+  \end{panel}
+\end{topofigure}

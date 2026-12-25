@@ -1,8 +1,8 @@
-"""Cascading Stylesheet Resolution Engine for TopoDraw Stage 3.
+"""Cascading Stylesheet Resolution Engine for TopoDraw v2.0 Stage 3.
 
-Loads built-in presets (`hatcher_bw`, `modern_shaded`) and optional user `.style`
-files, resolves `@preset ... extends ...` inheritance, and evaluates selector
-specificity for Canvas, Camera, Surface.Shading, Silhouettes, Boundaries,
+Loads built-in presets (`modern_shaded`, `immersion_xray`, `hatcher_bw`) and optional
+user `.style` files, resolves `@preset ... extends ...` inheritance, and evaluates
+selector specificity for Canvas, Camera, Surface.Shading, Silhouettes, Boundaries,
 Submanifolds, SpatialGraphs, PlanarDiagrams, and Labels.
 """
 
@@ -277,7 +277,8 @@ class StyleRegistry:
 
         Resolves the `@preset A extends B` inheritance chain for `preset_name` plus
         any top-level rules declared outside `@preset` blocks. Never silently
-        overrides `hatcher_bw` or `modern_shaded` with an unrequested child preset.
+        overrides built-in presets (`modern_shaded`, `immersion_xray`, `hatcher_bw`)
+        with an unrequested child preset.
         """
         active_name = preset_name if preset_name in self.presets else DEFAULT_STYLE_PRESET
         rules = self._collect_preset_rules(active_name)

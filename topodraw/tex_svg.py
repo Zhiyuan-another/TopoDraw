@@ -1,4 +1,4 @@
-"""Authentic LaTeX-to-SVG vector glyph compiler for TopoDraw v1.1.
+"""Authentic LaTeX-to-SVG vector glyph compiler for TopoDraw v2.0.
 
 Compiles panel titles and mathematical annotations via `latex` + `dvisvgm --no-fonts`
 into self-contained, font-independent SVG vector `<path>` glyphs using genuine
@@ -16,6 +16,7 @@ Features:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import json
@@ -421,3 +422,421 @@ def compile_latex_snippets(
                     _save_to_disk(key[0], key[1], val)
 
     return results
+
+
+# =============================================================================
+# Full TopoDraw Source Formula Preview (`topodraw.sty [mode=source]`)
+# =============================================================================
+
+_FORMULA_CACHE_VERSION = "v1"
+_FORMULA_CACHE_DIR = Path(tempfile.gettempdir()) / f"topodraw_formula_preview_cache_{_FORMULA_CACHE_VERSION}"
+_FORMULA_LOCK = threading.Lock()
+_FORMULA_MEM_CACHE: Dict[str, "FormulaPreviewResult"] = {}
+_FORMULA_MAX_MEM = 64
+_DEFAULT_STY_PATH = Path(__file__).resolve().parent.parent / "latex" / "topodraw.sty"
+
+
+@dataclass(frozen=True)
+class FormulaPreviewResult:
+    """Result of compiling a TopoDraw source snippet via `topodraw.sty [mode=source]`."""
+
+    ok: bool
+    format: str = "svg"  # "svg" | "png"
+    pages: Tuple[str, ...] = ()
+    engine: str = ""
+    cached: bool = False
+    error: str = ""
+    code: str = ""
+
+    def to_cache_dict(self) -> Dict[str, object]:
+        return {
+            "format": self.format,
+            "pages": list(self.pages),
+            "engine": self.engine,
+        }
+
+    @classmethod
+    def from_cache_dict(cls, data: Dict[str, object]) -> "FormulaPreviewResult":
+        pages_raw = data.get("pages", [])
+        return cls(
+            ok=True,
+            format=str(data.get("format", "svg")),
+            pages=tuple(str(p) for p in pages_raw),  # type: ignore[union-attr]
+            engine=str(data.get("engine", "")),
+            cached=True,
+        )
+
+
+def _strip_tex_comments(source: str) -> str:
+    """Strip unescaped `% ...` LaTeX comments line by line."""
+    out_lines: List[str] = []
+    for line in source.splitlines():
+        i = 0
+        n = len(line)
+        cut = n
+        while i < n:
+            ch = line[i]
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == "%":
+                cut = i
+                break
+            i += 1
+        out_lines.append(line[:cut])
+    return "\n".join(out_lines)
+
+
+def _extract_tex_error(stdout: str, header_lines: int) -> str:
+    """Extract a concise, line-adjusted diagnostic message from TeX stdout."""
+    lines = stdout.splitlines()
+    picked: List[str] = []
+    for idx, ln in enumerate(lines):
+        if ln.startswith("!"):
+            picked.append(ln.rstrip())
+            for j in range(idx + 1, min(len(lines), idx + 6)):
+                sub = lines[j].rstrip()
+                if not sub:
+                    break
+                m_line = re.match(r"^l\.(\d+)(.*)$", sub)
+                if m_line:
+                    user_ln = max(1, int(m_line.group(1)) - header_lines)
+                    sub = f"line {user_ln}:{m_line.group(2)}"
+                picked.append(sub)
+            break
+    if picked:
+        return "\n".join(picked)
+    tail = [ln.rstrip() for ln in lines[-12:] if ln.strip()]
+    return "\n".join(tail) or "LaTeX 公式排版编译失败。"
+
+
+def _page_sort_key(path: Path) -> Tuple[int, str]:
+    m = re.search(r"(\d+)$", path.stem)
+    return (int(m.group(1)) if m else 0, path.name)
+
+
+def _load_formula_disk_cache(cache_key: str) -> Optional[FormulaPreviewResult]:
+    path = _FORMULA_CACHE_DIR / f"{cache_key}.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        res = FormulaPreviewResult.from_cache_dict(data)
+        return res if res.pages else None
+    except Exception:
+        return None
+
+
+def _save_formula_disk_cache(cache_key: str, res: FormulaPreviewResult) -> None:
+    try:
+        _FORMULA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = _FORMULA_CACHE_DIR / f"{cache_key}.json"
+        tmp = path.with_suffix(f".tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(res.to_cache_dict(), ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def formula_preview_available() -> bool:
+    """Return True when a TeX toolchain capable of formula preview is available."""
+    if os.environ.get("TOPODRAW_NO_FORMULA_TEX", "").strip().lower() in {"1", "true", "yes"}:
+        return False
+    has_dvi = bool(shutil.which("latex") and shutil.which("dvisvgm"))
+    has_pdf = bool(shutil.which("pdflatex") and shutil.which("pdftoppm"))
+    return has_dvi or has_pdf
+
+
+def compile_formula_preview(
+    source: str,
+    sty_path: Optional[Path] = None,
+) -> FormulaPreviewResult:
+    """Compile TopoDraw source via `topodraw.sty [mode=source]` into SVG (or PNG) pages.
+
+    Uses `latex` + `dvisvgm --no-fonts` for pure vector SVG output (automatically
+    switching to `xelatex -no-pdf` + `ctex` when non-ASCII characters appear outside
+    comments), and falls back to `pdflatex` + `pdftoppm` if `dvisvgm` is unavailable.
+    Results are cached in memory and in the OS temp directory by content hash.
+    """
+    if not source or not source.strip():
+        return FormulaPreviewResult(ok=False, code="EMPTY", error="源码为空，无法生成公式排版预览。")
+
+    if os.environ.get("TOPODRAW_NO_FORMULA_TEX", "").strip().lower() in {"1", "true", "yes"}:
+        return FormulaPreviewResult(
+            ok=False,
+            code="NO_TEX",
+            error="公式排版预览已被环境变量 TOPODRAW_NO_FORMULA_TEX 禁用。",
+        )
+
+    resolved_sty = (sty_path or _DEFAULT_STY_PATH).resolve()
+    if not resolved_sty.exists():
+        return FormulaPreviewResult(
+            ok=False,
+            code="NO_STY",
+            error=f"未找到 topodraw.sty 宏包文件：{resolved_sty}",
+        )
+
+    sty_bytes = resolved_sty.read_bytes()
+    sty_hash = hashlib.sha256(sty_bytes).hexdigest()[:12]
+    stripped = _strip_tex_comments(source)
+    needs_cjk = any(ord(ch) >= 128 for ch in stripped)
+
+    latex_bin = shutil.which("latex")
+    xelatex_bin = shutil.which("xelatex")
+    pdflatex_bin = shutil.which("pdflatex")
+    dvisvgm_bin = shutil.which("dvisvgm")
+    pdftoppm_bin = shutil.which("pdftoppm")
+
+    if needs_cjk and xelatex_bin and dvisvgm_bin:
+        engine = "xelatex+dvisvgm"
+    elif latex_bin and dvisvgm_bin:
+        engine = "latex+dvisvgm"
+    elif pdflatex_bin and pdftoppm_bin:
+        engine = "pdflatex+pdftoppm"
+    else:
+        return FormulaPreviewResult(
+            ok=False,
+            code="NO_TEX",
+            error="未在 PATH 中检测到 latex + dvisvgm（或 pdflatex + pdftoppm），无法实时编译 LaTeX 公式排版预览。",
+        )
+
+    cache_payload = f"{_FORMULA_CACHE_VERSION}\0{sty_hash}\0{engine}\0{source}".encode("utf-8")
+    cache_key = hashlib.sha256(cache_payload).hexdigest()[:28]
+
+    with _FORMULA_LOCK:
+        hit = _FORMULA_MEM_CACHE.get(cache_key)
+        if hit is not None:
+            return FormulaPreviewResult(
+                ok=True,
+                format=hit.format,
+                pages=hit.pages,
+                engine=hit.engine,
+                cached=True,
+            )
+
+    disk_hit = _load_formula_disk_cache(cache_key)
+    if disk_hit is not None:
+        with _FORMULA_LOCK:
+            if len(_FORMULA_MEM_CACHE) >= _FORMULA_MAX_MEM:
+                _FORMULA_MEM_CACHE.pop(next(iter(_FORMULA_MEM_CACHE)))
+            _FORMULA_MEM_CACHE[cache_key] = disk_hit
+        return disk_hit
+
+    header_parts = [
+        r"\documentclass[11pt,preview,border=12pt,varwidth=16.5cm]{standalone}",
+    ]
+    if engine == "xelatex+dvisvgm":
+        header_parts.append(r"\usepackage{ctex}")
+    header_parts.append(r"\usepackage[mode=source]{topodraw}")
+    header_parts.append(r"\begin{document}")
+    header_lines = len(header_parts)
+    tex_doc = "\n".join(header_parts) + "\n" + source + "\n" + r"\end{document}" + "\n"
+
+    with tempfile.TemporaryDirectory(prefix="topodraw_formula_") as td:
+        work = Path(td)
+        (work / "topodraw.sty").write_bytes(sty_bytes)
+        (work / "formula.tex").write_text(tex_doc, encoding="utf-8")
+
+        try:
+            if engine == "xelatex+dvisvgm":
+                assert xelatex_bin and dvisvgm_bin
+                p_tex = subprocess.run(
+                    [
+                        xelatex_bin,
+                        "-no-pdf",
+                        "-no-shell-escape",
+                        "-interaction=nonstopmode",
+                        "-halt-on-error",
+                        "formula.tex",
+                    ],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=35,
+                    **_subprocess_kwargs(),
+                )
+                dvi_path = work / "formula.xdv"
+                if p_tex.returncode != 0 or not dvi_path.exists():
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="TEX_ERR",
+                        engine=engine,
+                        error=_extract_tex_error(p_tex.stdout, header_lines),
+                    )
+                p_svg = subprocess.run(
+                    [
+                        dvisvgm_bin,
+                        "--no-fonts",
+                        "--exact-bbox",
+                        "--precision=2",
+                        "--page=1-",
+                        "-o",
+                        "p%1p.svg",
+                        dvi_path.name,
+                    ],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=30,
+                    **_subprocess_kwargs(),
+                )
+                if p_svg.returncode != 0:
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="DVISVGM_ERR",
+                        engine=engine,
+                        error=(p_svg.stderr or p_svg.stdout or "dvisvgm conversion failed.").strip()[-800:],
+                    )
+                svg_files = sorted(work.glob("p*.svg"), key=_page_sort_key)
+                if not svg_files:
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="EMPTY_OUTPUT",
+                        engine=engine,
+                        error="LaTeX 编译未生成任何可视公式页面。",
+                    )
+                pages = tuple(f.read_text(encoding="utf-8") for f in svg_files)
+                result = FormulaPreviewResult(ok=True, format="svg", pages=pages, engine=engine, cached=False)
+
+            elif engine == "latex+dvisvgm":
+                assert latex_bin and dvisvgm_bin
+                p_tex = subprocess.run(
+                    [
+                        latex_bin,
+                        "-no-shell-escape",
+                        "-interaction=nonstopmode",
+                        "-halt-on-error",
+                        "formula.tex",
+                    ],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=25,
+                    **_subprocess_kwargs(),
+                )
+                dvi_path = work / "formula.dvi"
+                if p_tex.returncode != 0 or not dvi_path.exists():
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="TEX_ERR",
+                        engine=engine,
+                        error=_extract_tex_error(p_tex.stdout, header_lines),
+                    )
+                p_svg = subprocess.run(
+                    [
+                        dvisvgm_bin,
+                        "--no-fonts",
+                        "--exact-bbox",
+                        "--precision=2",
+                        "--page=1-",
+                        "-o",
+                        "p%1p.svg",
+                        dvi_path.name,
+                    ],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=25,
+                    **_subprocess_kwargs(),
+                )
+                if p_svg.returncode != 0:
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="DVISVGM_ERR",
+                        engine=engine,
+                        error=(p_svg.stderr or p_svg.stdout or "dvisvgm conversion failed.").strip()[-800:],
+                    )
+                svg_files = sorted(work.glob("p*.svg"), key=_page_sort_key)
+                if not svg_files:
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="EMPTY_OUTPUT",
+                        engine=engine,
+                        error="LaTeX 编译未生成任何可视公式页面。",
+                    )
+                pages = tuple(f.read_text(encoding="utf-8") for f in svg_files)
+                result = FormulaPreviewResult(ok=True, format="svg", pages=pages, engine=engine, cached=False)
+
+            else:
+                assert pdflatex_bin and pdftoppm_bin
+                p_tex = subprocess.run(
+                    [
+                        pdflatex_bin,
+                        "-no-shell-escape",
+                        "-interaction=nonstopmode",
+                        "-halt-on-error",
+                        "formula.tex",
+                    ],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=25,
+                    **_subprocess_kwargs(),
+                )
+                pdf_path = work / "formula.pdf"
+                if p_tex.returncode != 0 or not pdf_path.exists():
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="TEX_ERR",
+                        engine=engine,
+                        error=_extract_tex_error(p_tex.stdout, header_lines),
+                    )
+                p_png = subprocess.run(
+                    [pdftoppm_bin, "-png", "-r", "180", pdf_path.name, "page"],
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=25,
+                    **_subprocess_kwargs(),
+                )
+                if p_png.returncode != 0:
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="PDFTOPPM_ERR",
+                        engine=engine,
+                        error=(p_png.stderr or "pdftoppm rasterization failed.").strip()[-800:],
+                    )
+                png_files = sorted(work.glob("page-*.png"), key=_page_sort_key)
+                if not png_files:
+                    return FormulaPreviewResult(
+                        ok=False,
+                        code="EMPTY_OUTPUT",
+                        engine=engine,
+                        error="pdflatex 编译未生成任何可视公式页面。",
+                    )
+                pages = tuple(base64.b64encode(f.read_bytes()).decode("ascii") for f in png_files)
+                result = FormulaPreviewResult(ok=True, format="png", pages=pages, engine=engine, cached=False)
+
+        except subprocess.TimeoutExpired:
+            return FormulaPreviewResult(
+                ok=False,
+                code="TIMEOUT",
+                engine=engine,
+                error="LaTeX 公式排版编译超时，请检查源码中是否存在未闭合环境或死循环宏。",
+            )
+        except OSError as exc:
+            return FormulaPreviewResult(
+                ok=False,
+                code="OS_ERR",
+                engine=engine,
+                error=f"调用 LaTeX 工具链失败：{exc}",
+            )
+
+    with _FORMULA_LOCK:
+        if len(_FORMULA_MEM_CACHE) >= _FORMULA_MAX_MEM:
+            _FORMULA_MEM_CACHE.pop(next(iter(_FORMULA_MEM_CACHE)))
+        _FORMULA_MEM_CACHE[cache_key] = result
+    _save_formula_disk_cache(cache_key, result)
+    return result

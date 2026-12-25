@@ -1,0 +1,64 @@
+\begin{topofigure}[layout=1x3]
+  % 1. 4-Fold Symmetric Genus-5 Closed Cathedral Surface (9 curved blocks, 12 seam circles)
+  \begin{assemble}[name={K_{\text{cath}}}]
+    c_1, c_2, c_3, c_4 &\coloneqq \mathbb{S}^1 \\
+    a_1, b_1, a_2, b_2, a_3, b_3, a_4, b_4 &\coloneqq \mathbb{S}^1 \\
+    H_0 &\coloneqq \Hub[genus=1](c_1, c_2, c_3, c_4) \\
+    P_1 &\coloneqq \Pants(c_1^{-1}, a_1, b_1) \\
+    P_2 &\coloneqq \Pants(c_2^{-1}, a_2, b_2) \\
+    P_3 &\coloneqq \Pants(c_3^{-1}, a_3, b_3) \\
+    P_4 &\coloneqq \Pants(c_4^{-1}, a_4, b_4) \\
+    A_1 &\coloneqq \Arch(b_1^{-1}, a_2^{-1}) \\
+    A_2 &\coloneqq \Arch(b_2^{-1}, a_3^{-1}) \\
+    A_3 &\coloneqq \Arch(b_3^{-1}, a_4^{-1}) \\
+    A_4 &\coloneqq \Arch(b_4^{-1}, a_1^{-1})
+  \end{assemble}
+
+  % 2. Heterogeneous Genus-3 Branching Homotopy Coral (12 blocks: Hub, 4 Pants, 2 Arches, Tube, Dome, Cone & 2/3-Wedges)
+  \begin{assemble}[name={K_{\text{coral}}}]
+    c_1, c_2, c_3, c_4 &\coloneqq \mathbb{S}^1 \\
+    d_1, d_2, e_1, e_2, f_1, f_2, g_1, g_2, t_1 &\coloneqq \mathbb{S}^1 \\
+    B_2 &\coloneqq \mathbb{S}^1 \vee \mathbb{S}^1 \\
+    B_3 &\coloneqq \mathbb{S}^1 \vee \mathbb{S}^1 \vee \mathbb{S}^1 \\
+    H_0 &\coloneqq \Hub[genus=1](c_1, c_2, c_3, c_4) \\
+    P_1 &\coloneqq \Pants(c_1^{-1}, d_1, d_2) \\
+    A_1 &\coloneqq \Arch(d_1^{-1}, d_2^{-1}) \\
+    P_2 &\coloneqq \Pants(c_2^{-1}, e_1, e_2) \\
+    T_2 &\coloneqq \Tube(e_1^{-1}, t_1) \\
+    M_2 &\coloneqq \Homotopy(t_1^{-1}, B_2) \\
+    D_2 &\coloneqq \Dome(e_2^{-1}) \\
+    P_3 &\coloneqq \Pants(c_3^{-1}, f_1, f_2) \\
+    A_3 &\coloneqq \Arch(f_1^{-1}, f_2^{-1}) \\
+    P_4 &\coloneqq \Pants(c_4^{-1}, g_1, g_2) \\
+    C_4 &\coloneqq \Cone(g_1^{-1}) \\
+    M_4 &\coloneqq \Homotopy(g_2^{-1}, B_3)
+  \end{assemble}
+
+  % 3. Hybrid Planar-Curved Citadel Platform (9 blocks across 8 distinct tile types!)
+  % Put towers (c_3, c_4) at back slots and the Arch (c_1, c_2) across the front for clear 3D sightlines!
+  \begin{assemble}[name={K_{\text{cit}}}]
+    c_0, c_1, c_2, c_3, c_4, d_1, d_2, d_3 &\coloneqq \mathbb{S}^1 \\
+    B &\coloneqq \mathbb{S}^1 \vee \mathbb{S}^1 \\
+    P &\coloneqq \Plate(c_0, c_3, c_4, c_1, c_2) \\
+    D_0 &\coloneqq \Dome(c_0^{-1}) \\
+    A &\coloneqq \Arch(c_1^{-1}, c_2^{-1}) \\
+    T_1 &\coloneqq \Tube(c_3^{-1}, d_1) \\
+    H &\coloneqq \Homotopy(d_1^{-1}, B) \\
+    W &\coloneqq \WedgeCap(B^{-1}) \\
+    T_2 &\coloneqq \Tube(c_4^{-1}, d_2) \\
+    R &\coloneqq \Annulus(d_2^{-1}, d_3) \\
+    C &\coloneqq \Cone(d_3^{-1})
+  \end{assemble}
+
+  \begin{panel}[title={Genus-5 Modular Cathedral}, caption={$1\,\operatorname{Hub}_{g=1} + 4\,\operatorname{Pants} + 4\,\operatorname{Arch} \cong \Sigma_5$ ($\chi = -8$)}]
+    &\Render(K_{\text{cath}})
+  \end{panel}
+
+  \begin{panel}[title={12-Block Homotopy Coral}, caption={$\Sigma_3$ + Cone, Dome \& $2/3$-Wedge Cobordisms ($\chi = -9$)}]
+    &\Render(K_{\text{coral}})
+  \end{panel}
+
+  \begin{panel}[title={Planar-Curved Hybrid Citadel}, caption={9 Blocks across 8 Tile Types ($\chi = -1$)}]
+    &\Render(K_{\text{cit}})
+  \end{panel}
+\end{topofigure}

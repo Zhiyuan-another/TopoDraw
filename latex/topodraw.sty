@@ -1,11 +1,11 @@
 % =============================================================================
-% topodraw.sty — Dual-Mode LaTeX Package for TopoDraw v1.1
+% topodraw.sty — Dual-Mode LaTeX Package for TopoDraw v2.0
 %   \usepackage[mode=source]{topodraw}  -> Typesets pure math definitions
 %   \usepackage[mode=render]{topodraw}  -> Embeds compiled vector topology figures
 %                                          from .topodraw-cache/ (or --shell-escape)
 % =============================================================================
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{topodraw}[2026/12/22 v1.1 LaTeX-Native Geometric Topology Drawing]
+\ProvidesPackage{topodraw}[2026/12/25 v2.0 LaTeX-Native Geometric Topology Drawing]
 
 \RequirePackage{amsmath}
 \RequirePackage{amssymb}
@@ -53,6 +53,8 @@
 % 0D/1D/2D primitives & combinatorial builders
 \topodraw@declareop{\Point}{Point}
 \topodraw@declareop{\Points}{Points}
+\topodraw@declareop{\Arc}{Arc}
+\topodraw@declareop{\Disk}{Disk}
 \topodraw@declareop{\Annulus}{Annulus}
 \topodraw@declareop{\Pants}{Pants}
 \topodraw@declareop{\KleinBottle}{KleinBottle}
@@ -60,20 +62,21 @@
 \topodraw@declareop{\Polygon}{Polygon}
 \topodraw@declareop{\PantsGraph}{PantsGraph}
 
-% Topological surgery, CW attachment, quotients & covering spaces
+% General Graph-to-Surface & Covering Graph Engine
+\topodraw@declareop{\Graph}{Graph}
+\topodraw@declareop{\CoveringGraph}{CoveringGraph}
+\topodraw@declareop{\Thickening}{Thickening}
+\topodraw@declareop{\EdgeLoop}{EdgeLoop}
+
+% Topological surgery
 \topodraw@declareop{\Glue}{Glue}
 \topodraw@declareop{\Cut}{Cut}
 \topodraw@declareop{\CapDisk}{CapDisk}
 \topodraw@declareop{\Puncture}{Puncture}
 \topodraw@declareop{\Surgery}{Surgery}
-\topodraw@declareop{\Attach}{Attach}
-\topodraw@declareop{\Quotient}{Quotient}
-\topodraw@declareop{\Cover}{Cover}
-\topodraw@declareop{\Lift}{Lift}
 
 % Canonical curves & intrinsic geodesic relaxation
 \topodraw@declareop{\Meridian}{Meridian}
-\topodraw@declareop{\MeridianDisk}{MeridianDisk}
 \topodraw@declareop{\Longitude}{Longitude}
 \topodraw@declareop{\Equator}{Equator}
 \topodraw@declareop{\Waist}{Waist}
@@ -94,23 +97,57 @@
 \topodraw@declareop{\Edges}{Edges}
 \topodraw@declareop{\Faces}{Faces}
 
-% R^3 realizations, complements & planar diagrams
+% R^3 realizations & planar projection
 \topodraw@declareop{\Embed}{Embed}
 \topodraw@declareop{\Immerse}{Immerse}
 \topodraw@declareop{\SelfInt}{SelfInt}
-\topodraw@declareop{\Spine}{Spine}
-\topodraw@declareop{\DeformationRetract}{DeformationRetract}
 \topodraw@declareop{\PlanarDiagram}{PlanarDiagram}
-\topodraw@declareop{\MinimalCrossing}{MinimalCrossing}
 
-% 1D knots, links, torus knots & Artin braids
-\topodraw@declareop{\Knot}{Knot}
-\topodraw@declareop{\Link}{Link}
+% General 1D torus knots/links & Artin braids (zero catalogs)
 \topodraw@declareop{\TorusKnot}{TorusKnot}
 \topodraw@declareop{\TorusLink}{TorusLink}
 \topodraw@declareop{\Braid}{Braid}
 \topodraw@declareop{\BraidClosure}{BraidClosure}
 \topodraw@declareop{\Mirror}{Mirror}
+
+% Universal Spatial-Topological Constraint Predicates (Route A)
+\topodraw@declareop{\Inside}{Inside}
+\topodraw@declareop{\Outside}{Outside}
+\topodraw@declareop{\Disjoint}{Disjoint}
+\topodraw@declareop{\Tangent}{Tangent}
+\topodraw@declareop{\On}{On}
+\topodraw@declareop{\Pin}{Pin}
+\topodraw@declareop{\Connect}{Connect}
+\topodraw@declareop{\CoreIn}{CoreIn}
+\topodraw@declareop{\Thread}{Thread}
+\topodraw@declareop{\Link}{Link}
+\topodraw@declareop{\MeridianCut}{MeridianCut}
+
+% CW-Like Cellular Building-Block Primitives (\begin{assemble} ... \end{assemble})
+\topodraw@declareop{\Vertex}{Vertex}
+\topodraw@declareop{\Edge}{Edge}
+\topodraw@declareop{\Loop}{Loop}
+\topodraw@declareop{\Tri}{Tri}
+\topodraw@declareop{\Quad}{Quad}
+\topodraw@declareop{\Face}{Face}
+\topodraw@declareop{\FlatDisk}{FlatDisk}
+\topodraw@declareop{\Dome}{Dome}
+\topodraw@declareop{\Cone}{Cone}
+\topodraw@declareop{\Strip}{Strip}
+\topodraw@declareop{\Saddle}{Saddle}
+\topodraw@declareop{\Tube}{Tube}
+\topodraw@declareop{\Cylinder}{Cylinder}
+\topodraw@declareop{\Arch}{Arch}
+\topodraw@declareop{\WedgeCap}{WedgeCap}
+\topodraw@declareop{\WedgeDome}{WedgeDome}
+\topodraw@declareop{\Homotopy}{Homotopy}
+\topodraw@declareop{\PinchTube}{PinchTube}
+\topodraw@declareop{\Hub}{Hub}
+\topodraw@declareop{\Patch}{Patch}
+\topodraw@declareop{\Plate}{Plate}
+\topodraw@declareop{\Solid}{Solid}
+\topodraw@declareop{\Ball}{Ball}
+\topodraw@declareop{\Skeleton}{Skeleton}
 
 % Semantic view directives
 \topodraw@declareop{\Render}{Render}
@@ -121,7 +158,8 @@
 
 % Type annotation names
 \newcommand{\Manifold}{\mathsf{Manifold}}
-\newcommand{\CWComplex}{\mathsf{CWComplex}}
+\newcommand{\Assembly}{\mathsf{Assembly}}
+\newcommand{\CellComplex}{\mathsf{CellComplex}}
 \newcommand{\CurveManifold}{\mathsf{CurveManifold}}
 \newcommand{\Surface}{\mathsf{Surface}}
 \newcommand{\SimpleClosedCurve}{\mathsf{SimpleClosedCurve}}
@@ -130,21 +168,23 @@
 \newcommand{\SpatialGraph}{\mathsf{SpatialGraph}}
 \newcommand{\Triangulation}{\mathsf{Triangulation}}
 
-% --- Key-Value Parsing for Environments (title may contain math) -------------
+% --- Key-Value Parsing for Environments (title/name may contain math) --------
 \def\topodraw@paneltitle{}
 \def\topodraw@panelcaption{}
+\def\topodraw@constructname{}
 \pgfkeys{
   /topodraw/.is family, /topodraw,
-  default/.style={title=, caption=},
+  default/.style={title=, caption=, name=},
   title/.code={\def\topodraw@paneltitle{#1}},
   caption/.code={\def\topodraw@panelcaption{#1}},
+  name/.code={\def\topodraw@constructname{#1}},
   .unknown/.code={}
 }
 
 % --- Render-Mode Cache Insertion Helper --------------------------------------
 \newwrite\topodraw@srcout
 \newcommand{\topodraw@emitrendered}[3]{%
-  % #1 = env name (topodraw|topofigure), #2 = opt args, #3 = raw body
+  % #1 = env name (topodraw|construct|assemble|topofigure), #2 = opt args, #3 = raw body
   \stepcounter{topodraw@fig}%
   \edef\topodraw@cachefile{\topodrawcachedir/\jobname-fig\thetopodraw@fig.tex}%
   \edef\topodraw@srcfile{\topodrawcachedir/\jobname-fig\thetopodraw@fig.src.tex}%
@@ -153,7 +193,6 @@
       \resizebox{\linewidth}{!}{\input{\topodraw@cachefile}}%
     \end{center}%
   }{%
-    % Write verbatim source & try shell-escape compilation via topodrawc
     \immediate\openout\topodraw@srcout=\topodraw@srcfile
     \immediate\write\topodraw@srcout{\string\begin{#1}[\detokenize{#2}]}%
     \immediate\write\topodraw@srcout{\detokenize{#3}}%
@@ -188,6 +227,48 @@
       \fi
       \[\begin{aligned}#2\end{aligned}\]
     \end{minipage}\par\medskip
+  \fi
+}{}
+
+\NewDocumentEnvironment{construct}{O{} +b}{%
+  \iftopodraw@render
+    \iftopodraw@infigure
+      % Inside topofigure: handled by enclosing topofigure render block
+    \else
+      \topodraw@emitrendered{construct}{#1}{#2}%
+    \fi
+  \else
+    \pgfkeys{/topodraw, default, #1}%
+    \par\smallskip\noindent
+    \begin{minipage}{\linewidth}
+      \ifx\topodraw@constructname\empty
+        {\footnotesize\textbf{Construct:}}\par
+      \else
+        {\footnotesize\textbf{Construct} $\topodraw@constructname$\textbf{:}}\par
+      \fi
+      \[\begin{aligned}#2\end{aligned}\]
+    \end{minipage}\par\smallskip
+  \fi
+}{}
+
+\NewDocumentEnvironment{assemble}{O{} +b}{%
+  \iftopodraw@render
+    \iftopodraw@infigure
+      % Inside topofigure: handled by enclosing topofigure render block
+    \else
+      \topodraw@emitrendered{assemble}{#1}{#2}%
+    \fi
+  \else
+    \pgfkeys{/topodraw, default, #1}%
+    \par\smallskip\noindent
+    \begin{minipage}{\linewidth}
+      \ifx\topodraw@constructname\empty
+        {\footnotesize\textbf{Assemble:}}\par
+      \else
+        {\footnotesize\textbf{Assemble} $\topodraw@constructname$\textbf{:}}\par
+      \fi
+      \[\begin{aligned}#2\end{aligned}\]
+    \end{minipage}\par\smallskip
   \fi
 }{}
 

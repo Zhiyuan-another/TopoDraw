@@ -38,6 +38,20 @@
     occlusion: transparent;
   }
 
+  Surface.Shading[tag=solid_shell] {
+    model: flat;
+    base_color: #FFFFFF;
+    opacity: 0.0;
+    occlusion: transparent;
+  }
+
+  Surface.Shading[tag=cell_interior] {
+    model: flat;
+    base_color: #D6D6D6;
+    opacity: 0.85;
+    occlusion: transparent;
+  }
+
   Silhouette:visible {
     stroke: #000000;
     stroke_width: 1.4pt;
@@ -217,6 +231,54 @@
     stroke_width: 1.25pt;
     dash_array: 3.2pt, 2.8pt;
     line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=cell_edge]:visible {
+    stroke: #000000;
+    stroke_width: 1.55pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=cell_edge]:hidden {
+    visibility: visible;
+    stroke: #555555;
+    stroke_width: 1.00pt;
+    dash_array: 3.4pt, 2.8pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=cell_seam]:visible {
+    stroke: #000000;
+    stroke_width: 1.50pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=cell_seam]:hidden {
+    visibility: visible;
+    stroke: #222222;
+    stroke_width: 1.20pt;
+    dash_array: 3.8pt, 3.2pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Vertex[tag=cell_vertex]:visible {
+    shape: circle;
+    radius: 2.5pt;
+    fill: #000000;
+    halo_color: #FFFFFF;
+    halo_width: 1.1pt;
+    z_layer: foreground;
+  }
+
+  Submanifold.Vertex[tag=cell_vertex]:hidden {
+    visibility: visible;
+    shape: circle;
+    radius: 1.8pt;
+    fill: #666666;
+    halo_color: #FFFFFF;
+    halo_width: 0.5pt;
   }
 
   Submanifold.Curve:under,

@@ -83,6 +83,32 @@
     rim_darkening: 0.22;
   }
 
+  Surface.Shading[tag=solid_shell] {
+    model: smooth_phong;
+    base_color: #C4DCF6;
+    highlight_color: #FAFDFF;
+    shadow_color: #4E7DB8;
+    specular_intensity: 0.40;
+    specular_exponent: 18;
+    opacity: 0.30;
+    occlusion: transparent;
+    ambient_occlusion: 0.32;
+    rim_darkening: 0.26;
+  }
+
+  Surface.Shading[tag=cell_interior] {
+    model: smooth_phong;
+    base_color: #93B7E0;
+    highlight_color: #EEF5FF;
+    shadow_color: #3D659C;
+    specular_intensity: 0.26;
+    specular_exponent: 16;
+    opacity: 0.56;
+    occlusion: transparent;
+    ambient_occlusion: 0.28;
+    rim_darkening: 0.18;
+  }
+
   Surface.Shading[tag=knot_tube] {
     opacity: 0.76;
   }

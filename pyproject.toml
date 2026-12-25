@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "topodraw"
-version = "1.1.0"
-description = "LaTeX-native geometric topology drawing compiler front-end (Parser, Static Topological Type Checker, and Zero-3D Topological IR)"
-readme = "docs/topodraw-lang-spec-v1.1.md"
+version = "2.0.0"
+description = "LaTeX-native generalizable geometric topology compiler (Combinatorial Surfaces, CW-Like Cellular Building-Block Assemblies, Graph-to-Surface Engine, General Braid Closures, and Spatial-Topological Constraint Solver)"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "lark>=1.1.9",

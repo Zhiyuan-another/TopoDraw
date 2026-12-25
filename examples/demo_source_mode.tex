@@ -2,60 +2,57 @@
 \usepackage[margin=1in]{geometry}
 \usepackage[mode=source]{../latex/topodraw}
 
-\title{TopoDraw v1.1 Benchmark Suite (\texttt{mode=source} Verification)}
+\title{TopoDraw v2.0 Benchmark Suite (\texttt{mode=source} Verification)}
 \date{}
 
 \begin{document}
 \maketitle
 
-\section{Benchmark 1: Farb--Margalit $\Sigma_{2,1}$ Dehn Twist}
-\input{case1_dehn_twist.tex}
+\section{Case 1: Orientable Surfaces, Connected Sum \& Mapping Class Group}
+\input{case1_surface_mcg.tex}
 
 \clearpage
-\section{Benchmark 2: Hatcher Klein Bottle Complement Triptych}
-\input{case2_klein_complement.tex}
-
-\section{Benchmark 3: Shaded Torus Triangulation}
-\input{case3_torus_triangulation.tex}
+\section{Case 2: $SL(2,\mathbb{Z})$ Sheared Torus Geodesic Lattices}
+\input{case2_torus_geodesic_lattices.tex}
 
 \clearpage
-\section{Benchmark 4: Genus-3 Multi-Boundary Mapping Class Group \& Connected Sum}
-\input{case4_higher_genus_mcg.tex}
+\section{Case 3: Non-Orientable Immersions, Möller Self-Intersections \& Fundamental Polygons}
+\input{case3_immersions_and_polygons.tex}
 
 \clearpage
-\section{Benchmark 5: Non-Orientable Immersions (Boy's Surface, Bottle \& Polygons)}
-\input{case5_nonorientable_immersions.tex}
+\section{Case 4: General Torus Knots, Artin Braids \& 3D Braid Closures}
+\input{case4_torus_knots_and_braids.tex}
 
 \clearpage
-\section{Benchmark 6: Multi-Panel $\mathrm{SL}(2,\mathbb{Z})$ Sheared Torus Lattices}
-\input{case6_torus_sheared_lattices.tex}
+\section{Case 5: General Graph-to-Surface Handlebodies \& Covering Graphs}
+\input{case5_graph_surfaces_and_covers.tex}
 
 \clearpage
-\section{Benchmark 7: 1D Prime Knots ($3_1, 4_1, 5_2$) \& Minimal Planar Diagrams}
-\input{case7_prime_knots.tex}
+\section{Case 6: Declarative Spatial Constraints --- Link Complement Retracts}
+\input{case6_spatial_construct_retracts.tex}
 
 \clearpage
-\section{Benchmark 8: Torus Knots $T(p,q) \subset \mathbb{T}^2$ \& Cinquefoil $5_1$}
-\input{case8_torus_knots.tex}
+\section{Case 7: Declarative Spatial Constraints --- CW Homotopy Sequence}
+\input{case7_cw_homotopy_constructs.tex}
 
 \clearpage
-\section{Benchmark 9: Classic Multi-Component Links (Hopf, Whitehead, Borromean)}
-\input{case9_classic_links.tex}
+\section{Case 8: Generalization Proof --- Three Unseen Constraint Assemblies}
+\input{case8_unseen_generalization_scenes.tex}
 
 \clearpage
-\section{Benchmark 10: Artin Braids $B_3$, Braid Closure \& Knot Connected Sum}
-\input{case10_braids_and_composite_knots.tex}
+\section{Case 9: CW-Like Cellular Building Blocks (Planar, Curved \& 3D Cells)}
+\input{case9_cellular_building_blocks.tex}
 
 \clearpage
-\section{Benchmark 11: Link Complement Deformation Retracts $\mathbb{R}^3 \setminus (A \cup B)$}
-\input{case11_link_complement_retracts.tex}
+\section{Case 10: Curved Modular Seam Assemblies \& 2-Chamber 3-Complex}
+\input{case10_curved_and_3d_assemblies.tex}
 
 \clearpage
-\section{Benchmark 12: 5-Sheeted Cyclic Covering Space $p: \Sigma_{11} \to \Sigma_3$}
-\input{case12_cyclic_covering.tex}
+\section{Case 11: Wedge-Boundary Caps, Homotopy Cobordisms \& $n$-Boundary Tiles}
+\input{case11_wedge_homotopy_and_nboundary_tiles.tex}
 
 \clearpage
-\section{Benchmark 13: CW Homotopy Equivalence Sequence $X \to Y \leftarrow Z \to W$}
-\input{case13_cw_homotopy_sequence.tex}
+\section{Case 12: Grand Modular Assemblies (Cathedral $\Sigma_5$, Coral \& Citadel)}
+\input{case12_grand_modular_assemblies.tex}
 
 \end{document}

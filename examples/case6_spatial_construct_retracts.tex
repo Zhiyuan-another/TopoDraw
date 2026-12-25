@@ -1,0 +1,47 @@
+\begin{topofigure}[layout=1x2]
+  % 1. Unlinked circles + retract S^1 v S^1 v S^2 v S^2 expressed via universal spatial constraints
+  \begin{construct}[name={R_{\text{un}}}]
+    S_1, S_2 &\coloneqq \mathbb{S}^2 \\
+    A, B, \gamma_1, \gamma_2 &\coloneqq \mathbb{S}^1 \\
+    x_0 &\coloneqq \Point \\
+    &\Tangent(S_1, S_2, x_0) \\
+    &\Inside(A, S_1) \\
+    &\Inside(B, S_2) \\
+    &\Pin(\gamma_1, x_0) \\
+    &\Link(\gamma_1, A) \\
+    &\Inside(\gamma_1, S_1) \\
+    &\Pin(\gamma_2, x_0) \\
+    &\Link(\gamma_2, B) \\
+    &\Inside(\gamma_2, S_2) \\
+    &\Render[role=emphasis](A, B) \\
+    &\Annotate(A, \text{$A$}) \\
+    &\Annotate(B, \text{$B$}) \\
+    &\Annotate(x_0, \text{$x_0$})
+  \end{construct}
+
+  % 2. Linked circles + retract S^2 v T^2 expressed via universal spatial constraints
+  \begin{construct}[name={R_{\text{lk}}}]
+    S &\coloneqq \mathbb{S}^2 \\
+    T &\coloneqq \mathbb{T}^2 \\
+    A, B &\coloneqq \mathbb{S}^1 \\
+    x_0 &\coloneqq \Point \\
+    &\Inside(T, S) \\
+    &\Tangent(T, S, x_0) \\
+    &\CoreIn(A, T) \\
+    &\Inside(B, S) \\
+    &\Outside(B, T) \\
+    &\Thread(B, T) \\
+    &\Render[role=emphasis](A, B) \\
+    &\Annotate(A, \text{$A$}) \\
+    &\Annotate(B, \text{$B$}) \\
+    &\Annotate(x_0, \text{$x_0$})
+  \end{construct}
+
+  \begin{panel}[title={Unlinked Circles: $\mathbb{R}^3 \setminus (A \cup B) \simeq \mathbb{S}^1 \vee \mathbb{S}^1 \vee \mathbb{S}^2 \vee \mathbb{S}^2$}, caption={$\pi_1 \cong \mathbb{Z} * \mathbb{Z}$}]
+    &\Render(R_{\text{un}})
+  \end{panel}
+
+  \begin{panel}[title={Linked Circles: $\mathbb{R}^3 \setminus (A \cup B) \simeq \mathbb{S}^2 \vee \mathbb{T}^2$}, caption={$\pi_1 \cong \mathbb{Z} \times \mathbb{Z}$}]
+    &\Render(R_{\text{lk}})
+  \end{panel}
+\end{topofigure}

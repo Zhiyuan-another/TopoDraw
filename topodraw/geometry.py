@@ -1,264 +1,75 @@
-"""Stage 2: Geometric Realization Engine for TopoDraw v1.1.
+"""Stage 2: General Geometric Realization Engine for TopoDraw v2.0 (Route A).
 
-Transforms Zero-3D Topological IR (TIR v1.1) into mathematically faithful 3D
-parametric/implicit meshes, intrinsic geodesic curves, Dehn twists, non-orientable
-immersions with exact self-intersection loci, complement spines, planar link
-diagrams, and fundamental polygons.
+Zero case-specific templates or knot/link catalogs. Combines 6 orthogonal general engines:
+  1. Analytic surfaces & C^2 SDF genus-g handlebodies with Dehn twist / geodesic curves
+  2. General Graph-to-Surface Handlebody & Covering Space Engine (graph_surface.py)
+  3. Declarative Spatial-Topological Constraint Solver (constraint_solver.py)
+  4. CW-Like Cellular Building-Block Realization Engine (cell_solver.py)
+  5. General 3D Torus Knots/Links & Arbitrary Artin Braid Closures + Möller SelfInt
+  6. Geometry-Driven Auto-Camera Energy Optimizer
 """
 
 from __future__ import annotations
 
 import cmath
 import math
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .cell_solver import solve_cell_complex
+from .constraint_solver import solve_constraint_assembly
+from .graph_surface import (
+    HandleGraphField,
+    build_handle_graph_surface_mesh,
+    extract_edge_meridian_loops,
+)
 from .ir import (
+    HandleGraphSpec,
     IRBraid,
-    IRCWComplex,
-    IRComplement3D,
+    IRCellComplex,
+    IRConstraintAssembly,
     IRCurveOnSurface,
     IRKnotLink,
-    IRManifold3D,
     IRPanel,
     IRPanelItem,
     IRPlanarDiagram,
     IRProgram,
     IRRealization,
+    IRSkeletonView,
     IRSpatialGraph,
     IRSubSkeleton,
-    IRSubmanifoldDisk,
     IRSurface,
     IRTriangulation,
 )
-from .mesh_ops import (
-    MeshDistanceField,
-    extract_mesh_self_intersections,
-    relax_complement_spine,
+from .mesh_ops import extract_mesh_self_intersections
+from .scene_types import (
+    BraidDiagram2D,
+    Curve3D,
+    FacePatch3D,
+    FundamentalPolygon2D,
+    KnotTube3D,
+    PanelScene,
+    PlanarCrossing2D,
+    PlanarDiagram2D,
+    Point3D,
+    PolygonEdge2D,
+    SurfaceMesh,
+    Vec2,
+    Vec3,
+    build_closed_tube_mesh,
+    build_sphere_mesh_at,
+    v_add,
+    v_cross,
+    v_dot,
+    v_len,
+    v_lerp,
+    v_norm,
+    v_scale,
+    v_sub,
 )
 
-Vec2 = Tuple[float, float]
-Vec3 = Tuple[float, float, float]
-
-
-# ============================================================================
-# Fast Pure-Python 3D Vector Utilities
-# ============================================================================
-
-
-def v_add(a: Vec3, b: Vec3) -> Vec3:
-    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
-
-
-def v_sub(a: Vec3, b: Vec3) -> Vec3:
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-
-def v_scale(a: Vec3, s: float) -> Vec3:
-    return (a[0] * s, a[1] * s, a[2] * s)
-
-
-def v_dot(a: Vec3, b: Vec3) -> float:
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-
-def v_cross(a: Vec3, b: Vec3) -> Vec3:
-    return (
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    )
-
-
-def v_len(a: Vec3) -> float:
-    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
-
-
-def v_norm(a: Vec3) -> Vec3:
-    l = math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
-    if l < 1e-12:
-        return (0.0, 0.0, 1.0)
-    return (a[0] / l, a[1] / l, a[2] / l)
-
-
-def v_lerp(a: Vec3, b: Vec3, t: float) -> Vec3:
-    u = 1.0 - t
-    return (a[0] * u + b[0] * t, a[1] * u + b[1] * t, a[2] * u + b[2] * t)
-
-
-def _solve_3x3(A: List[List[float]], b: List[float]) -> Optional[List[float]]:
-    """Gaussian elimination with partial pivoting for small 3x3 linear systems."""
-    M = [row[:] + [b[i]] for i, row in enumerate(A)]
-    for col in range(3):
-        piv = max(range(col, 3), key=lambda r: abs(M[r][col]))
-        if abs(M[piv][col]) < 1e-12:
-            return None
-        M[col], M[piv] = M[piv], M[col]
-        div = M[col][col]
-        for j in range(col, 4):
-            M[col][j] /= div
-        for r in range(3):
-            if r != col:
-                f = M[r][col]
-                for j in range(col, 4):
-                    M[r][j] -= f * M[col][j]
-    return [M[0][3], M[1][3], M[2][3]]
-
-
-# ============================================================================
-# Geometric Scene Primitives
-# ============================================================================
-
-
-@dataclass
-class SurfaceMesh:
-    entity_id: str
-    verts: List[Vec3]
-    normals: List[Vec3]
-    tris: List[Tuple[int, int, int]]
-    ao: List[float]
-    role: str = "primary"
-    tags: List[str] = field(default_factory=list)
-    label_latex: Optional[str] = None
-    two_sided: bool = False
-    boundary_loops: List[List[Vec3]] = field(default_factory=list)
-    cuff_loops: Dict[int, List[Vec3]] = field(default_factory=dict)
-    skip_silhouette: bool = False
-    chart_coords: Optional[List[Vec2]] = None
-    chart_topology: str = "plane"
-    guide_curves: List[Tuple[List[Vec3], bool]] = field(default_factory=list)
-    is_immersion: bool = False
-    container_id: Optional[str] = None
-    transparent_shell: bool = False
-    flat_fill_polygon: Optional[List[Vec3]] = None
-
-
-@dataclass
-class Curve3D:
-    entity_id: str
-    points: List[Vec3]
-    closed: bool = True
-    selector_path: Tuple[str, ...] = ("Submanifold", "Curve")
-    role: str = "primary"
-    tags: List[str] = field(default_factory=list)
-    label_latex: Optional[str] = None
-    host_surface_id: Optional[str] = None
-    surface_normals: Optional[List[Vec3]] = None
-
-
-@dataclass
-class Point3D:
-    entity_id: str
-    pos: Vec3
-    selector_path: Tuple[str, ...] = ("Submanifold", "Vertex")
-    role: str = "primary"
-    tags: List[str] = field(default_factory=list)
-    label_latex: Optional[str] = None
-    host_surface_id: Optional[str] = None
-    surface_normal: Optional[Vec3] = None
-
-
-@dataclass
-class FacePatch3D:
-    entity_id: str
-    verts: List[Vec3]
-    tris: List[Tuple[int, int, int]]
-    face_groups: List[int]  # parent triangulation face id per sub-triangle
-    role: str = "auxiliary"
-    tags: List[str] = field(default_factory=list)
-    host_surface_id: Optional[str] = None
-
-
-@dataclass
-class PlanarCrossing2D:
-    pos: Vec2
-    over_dir: Vec2
-    under_dir: Vec2
-    over_arc: Optional[List[Vec2]] = None
-    over_component: int = 0
-
-
-@dataclass
-class PlanarDiagram2D:
-    entity_id: str
-    strands: List[List[Vec2]]
-    crossings: List[PlanarCrossing2D]
-    role: str = "primary"
-    tags: List[str] = field(default_factory=list)
-    label_latex: Optional[str] = None
-    crossing_number: int = 0
-    strand_components: Optional[List[int]] = None
-    component_labels: List[Tuple[Vec2, str, int]] = field(default_factory=list)
-
-
-@dataclass
-class KnotTube3D:
-    entity_id: str
-    component_index: int
-    centerline: List[Vec3]
-    tube_radius: float
-    tube_mesh: SurfaceMesh
-    role: str = "primary"
-    tags: List[str] = field(default_factory=list)
-    label_latex: Optional[str] = None
-    component_label_latex: Optional[str] = None
-    knot_name: str = ""
-
-
-@dataclass
-class BraidDiagram2D:
-    entity_id: str
-    strands: int
-    word: List[Tuple[int, int]]  # list of (generator 1..n-1, sign +1|-1)
-    closed_closure: bool = False
-    role: str = "primary"
-    tags: List[str] = field(default_factory=list)
-    label_latex: Optional[str] = None
-    writhe: int = 0
-    closure_components: int = 1
-    rolfsen: Optional[str] = None
-
-
-@dataclass
-class PolygonEdge2D:
-    start: Vec2
-    end: Vec2
-    label: str
-    sign: int
-    pair_index: int
-    orientation_flip: bool
-    is_boundary: bool = False
-
-
-@dataclass
-class FundamentalPolygon2D:
-    entity_id: str
-    vertices: List[Vec2]
-    vertex_classes: List[int]
-    edges: List[PolygonEdge2D]
-    orientable: bool
-    euler_char: int
-    genus_or_crosscaps: int
-    role: str = "primary"
-    tags: List[str] = field(default_factory=list)
-    label_latex: Optional[str] = None
-
-
-@dataclass
-class PanelScene:
-    mode: str  # "3d" | "planar_diagram" | "fundamental_polygon" | "braid"
-    meshes: List[SurfaceMesh] = field(default_factory=list)
-    knot_tubes: List[KnotTube3D] = field(default_factory=list)
-    face_patches: List[FacePatch3D] = field(default_factory=list)
-    curves: List[Curve3D] = field(default_factory=list)
-    points: List[Point3D] = field(default_factory=list)
-    planar_diagrams: List[PlanarDiagram2D] = field(default_factory=list)
-    polygons: List[FundamentalPolygon2D] = field(default_factory=list)
-    braids: List[BraidDiagram2D] = field(default_factory=list)
-    default_azimuth_deg: float = -24.0
-    default_elevation_deg: float = 32.0
-    default_roll_deg: float = 0.0
-    focus_ids: List[str] = field(default_factory=list)
+TORUS_R = 1.48
+TORUS_r = 0.62
 
 
 def _translate_mesh(mesh: SurfaceMesh, offset: Vec3, scale: float = 1.0) -> SurfaceMesh:
@@ -318,497 +129,6 @@ def _translate_curve(curve: Curve3D, offset: Vec3, scale: float = 1.0) -> Curve3
         host_surface_id=curve.host_surface_id,
         surface_normals=list(curve.surface_normals) if curve.surface_normals else None,
     )
-
-
-# ============================================================================
-# 1. Standard Analytic Parametric Surfaces (Torus, Sphere, Disk, Annulus, Mobius)
-# ============================================================================
-
-TORUS_R = 1.48
-TORUS_r = 0.62
-BALL3_R = 1.65
-
-
-@dataclass(frozen=True)
-class SphereFrame3D:
-    center: Vec3 = (0.0, 0.0, 0.0)
-    radius: float = 1.2
-
-
-@dataclass(frozen=True)
-class TorusFrame3D:
-    center: Vec3 = (0.0, 0.0, 0.0)
-    R: float = TORUS_R
-    r: float = TORUS_r
-    axis: str = "z"  # "z" (horizontal in xy-plane) | "y" (vertical in xz-plane)
-
-
-def torus_point_normal_frame(theta: float, phi: float, frame: TorusFrame3D) -> Tuple[Vec3, Vec3]:
-    ct, st = math.cos(theta), math.sin(theta)
-    cp, sp = math.cos(phi), math.sin(phi)
-    rad = frame.R + frame.r * ct
-    cx, cy, cz = frame.center
-    if frame.axis == "y":
-        pos = (cx + rad * cp, cy + frame.r * st, cz + rad * sp)
-        nrm = (ct * cp, st, ct * sp)
-        return pos, nrm
-    pos = (cx + rad * cp, cy + rad * sp, cz + frame.r * st)
-    nrm = (ct * cp, ct * sp, st)
-    return pos, nrm
-
-
-def build_torus_mesh_from_frame(
-    entity_id: str,
-    frame: TorusFrame3D,
-    n_phi: int = 96,
-    n_theta: int = 48,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    container_id: Optional[str] = None,
-) -> SurfaceMesh:
-    verts: List[Vec3] = []
-    normals: List[Vec3] = []
-    ao: List[float] = []
-    for i in range(n_phi):
-        phi = 2.0 * math.pi * i / n_phi
-        for j in range(n_theta):
-            theta = 2.0 * math.pi * j / n_theta
-            ct, st = math.cos(theta), math.sin(theta)
-            pos, nrm = torus_point_normal_frame(theta, phi, frame)
-            verts.append(pos)
-            normals.append(nrm)
-            inner = max(0.0, -ct)
-            ao.append(min(1.0, (inner ** 1.35) * 0.95 + max(0.0, -st) * 0.12))
-
-    tris: List[Tuple[int, int, int]] = []
-    flip_winding = (frame.axis == "y")
-    for i in range(n_phi):
-        inext = (i + 1) % n_phi
-        for j in range(n_theta):
-            jnext = (j + 1) % n_theta
-            a = i * n_theta + j
-            b = inext * n_theta + j
-            c = inext * n_theta + jnext
-            d = i * n_theta + jnext
-            if flip_winding:
-                tris.append((a, c, b))
-                tris.append((a, d, c))
-            else:
-                tris.append((a, b, c))
-                tris.append((a, c, d))
-
-    return SurfaceMesh(
-        entity_id=entity_id,
-        verts=verts,
-        normals=normals,
-        tris=tris,
-        ao=ao,
-        role=role,
-        tags=list(tags or []),
-        container_id=container_id,
-        transparent_shell=(role == "shell" or "shell" in (tags or ())),
-    )
-
-
-def build_sphere_mesh_at(
-    entity_id: str,
-    center: Vec3 = (0.0, 0.0, 0.0),
-    R: float = 1.2,
-    nu: int = 72,
-    nv: int = 36,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    container_id: Optional[str] = None,
-) -> SurfaceMesh:
-    cx, cy, cz = center
-    verts: List[Vec3] = []
-    normals: List[Vec3] = []
-    ao: List[float] = []
-    for iv in range(nv + 1):
-        phi = -0.5 * math.pi + math.pi * iv / nv
-        cp, sp = math.cos(phi), math.sin(phi)
-        for iu in range(nu):
-            th = 2.0 * math.pi * iu / nu
-            ct, st = math.cos(th), math.sin(th)
-            n = (cp * ct, cp * st, sp)
-            verts.append((cx + R * n[0], cy + R * n[1], cz + R * n[2]))
-            normals.append(n)
-            ao.append(0.0)
-    tris: List[Tuple[int, int, int]] = []
-    for iv in range(nv):
-        for iu in range(nu):
-            iun = (iu + 1) % nu
-            a = iv * nu + iu
-            b = iv * nu + iun
-            c = (iv + 1) * nu + iun
-            d = (iv + 1) * nu + iu
-            if iv > 0:
-                tris.append((a, b, c))
-            if iv < nv - 1:
-                tris.append((a, c, d))
-    return SurfaceMesh(
-        entity_id=entity_id,
-        verts=verts,
-        normals=normals,
-        tris=tris,
-        ao=ao,
-        role=role,
-        tags=list(tags or []),
-        container_id=container_id,
-        transparent_shell=(role == "shell" or "shell" in (tags or ())),
-    )
-
-
-def _meridian_angles_for_torus(frame: TorusFrame3D, placement: Optional[str], multiplicity: int) -> List[float]:
-    if placement:
-        p = placement.lower()
-        if frame.axis == "y":
-            mapping = {
-                "right": 0.0,
-                "top": 0.5 * math.pi,
-                "left": math.pi,
-                "bottom": 1.5 * math.pi,
-                "front": 0.0,
-                "back": math.pi,
-            }
-        else:
-            mapping = {
-                "right": 0.0,
-                "back": 0.5 * math.pi,
-                "top": 0.5 * math.pi,
-                "left": math.pi,
-                "front": 1.5 * math.pi,
-                "bottom": 1.5 * math.pi,
-            }
-        return [mapping.get(p, 0.0)]
-    if multiplicity == 2:
-        return [math.pi, 0.0]
-    if multiplicity > 2:
-        return [2.0 * math.pi * k / multiplicity for k in range(multiplicity)]
-    return [0.0]
-
-
-def build_equator_curve(
-    entity_id: str,
-    *,
-    sphere_frame: Optional[SphereFrame3D] = None,
-    torus_frame: Optional[TorusFrame3D] = None,
-    placement: str = "horizontal",
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-    host_id: Optional[str] = None,
-) -> Curve3D:
-    pts: List[Vec3] = []
-    nrms: List[Vec3] = []
-    n_s = 144
-    pl = (placement or "horizontal").lower()
-    if sphere_frame is not None:
-        cx, cy, cz = sphere_frame.center
-        R = sphere_frame.radius
-        for k in range(n_s):
-            t = 2.0 * math.pi * k / n_s
-            ct, st = math.cos(t), math.sin(t)
-            if pl == "vertical":
-                n = (ct, 0.0, st)
-            elif pl == "meridional":
-                n = (0.0, ct, st)
-            else:
-                n = (ct, st, 0.0)
-            pts.append((cx + R * n[0], cy + R * n[1], cz + R * n[2]))
-            nrms.append(n)
-    elif torus_frame is not None:
-        theta0 = math.pi if pl == "inner" else 0.0
-        for k in range(n_s):
-            phi = 2.0 * math.pi * k / n_s
-            p, n = torus_point_normal_frame(theta0, phi, torus_frame)
-            pts.append(p)
-            nrms.append(n)
-    c_tags = list(tags or [])
-    if "equator" not in c_tags:
-        c_tags.append("equator")
-    return Curve3D(
-        entity_id=entity_id,
-        points=pts,
-        closed=True,
-        selector_path=("Submanifold", "Curve"),
-        role=role,
-        tags=c_tags,
-        label_latex=label_latex,
-        host_surface_id=host_id,
-        surface_normals=nrms,
-    )
-
-
-def build_meridian_curves_on_torus(
-    entity_id: str,
-    frame: TorusFrame3D,
-    *,
-    placement: Optional[str] = None,
-    multiplicity: int = 1,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-    host_id: Optional[str] = None,
-) -> List[Curve3D]:
-    phis = _meridian_angles_for_torus(frame, placement, multiplicity)
-    out: List[Curve3D] = []
-    n_s = 128
-    for idx, phi in enumerate(phis):
-        pts: List[Vec3] = []
-        nrms: List[Vec3] = []
-        for k in range(n_s):
-            th = 2.0 * math.pi * k / n_s
-            p, n = torus_point_normal_frame(th, phi, frame)
-            pts.append(p)
-            nrms.append(n)
-        out.append(
-            Curve3D(
-                entity_id=f"{entity_id}_m{idx}" if len(phis) > 1 else entity_id,
-                points=pts,
-                closed=True,
-                selector_path=("Submanifold", "Curve"),
-                role=role,
-                tags=list(tags or []),
-                label_latex=label_latex if idx == 0 else None,
-                host_surface_id=host_id,
-                surface_normals=nrms,
-            )
-        )
-    return out
-
-
-def build_meridian_disks_on_torus(
-    entity_id: str,
-    frame: TorusFrame3D,
-    *,
-    placement: Optional[str] = None,
-    multiplicity: int = 1,
-    role: str = "auxiliary",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-    host_id: Optional[str] = None,
-) -> Tuple[List[SurfaceMesh], List[Curve3D]]:
-    phis = _meridian_angles_for_torus(frame, placement, multiplicity)
-    meshes: List[SurfaceMesh] = []
-    rims: List[Curve3D] = []
-    nr = 8
-    nu = 64
-    r_disk = frame.r * 0.992
-    cx, cy, cz = frame.center
-
-    for idx, phi in enumerate(phis):
-        cp, sp = math.cos(phi), math.sin(phi)
-        if frame.axis == "y":
-            center_d = (cx + frame.R * cp, cy, cz + frame.R * sp)
-            u_vec = (cp, 0.0, sp)
-            v_vec = (0.0, 1.0, 0.0)
-            n_vec = (-sp, 0.0, cp)
-        else:
-            center_d = (cx + frame.R * cp, cy + frame.R * sp, cz)
-            u_vec = (cp, sp, 0.0)
-            v_vec = (0.0, 0.0, 1.0)
-            n_vec = (-sp, cp, 0.0)
-
-        verts: List[Vec3] = [center_d]
-        normals: List[Vec3] = [n_vec]
-        ao: List[float] = [0.0]
-        for ir in range(1, nr + 1):
-            rad = r_disk * ir / nr
-            for iu in range(nu):
-                th = 2.0 * math.pi * iu / nu
-                ct, st = math.cos(th), math.sin(th)
-                verts.append((
-                    center_d[0] + rad * (ct * u_vec[0] + st * v_vec[0]),
-                    center_d[1] + rad * (ct * u_vec[1] + st * v_vec[1]),
-                    center_d[2] + rad * (ct * u_vec[2] + st * v_vec[2]),
-                ))
-                normals.append(n_vec)
-                ao.append(0.0)
-        tris: List[Tuple[int, int, int]] = []
-        for iu in range(nu):
-            iun = (iu + 1) % nu
-            tris.append((0, 1 + iu, 1 + iun))
-        for ir in range(1, nr):
-            b0 = 1 + (ir - 1) * nu
-            b1 = 1 + ir * nu
-            for iu in range(nu):
-                iun = (iu + 1) % nu
-                tris.append((b0 + iu, b1 + iu, b1 + iun))
-                tris.append((b0 + iu, b1 + iun, b0 + iun))
-
-        rim_pts: List[Vec3] = []
-        rim_nrms: List[Vec3] = []
-        for k in range(nu):
-            th = 2.0 * math.pi * k / nu
-            p, n = torus_point_normal_frame(th, phi, frame)
-            rim_pts.append(p)
-            rim_nrms.append(n)
-
-        d_tags = list(tags or [])
-        if "meridian_disk" not in d_tags:
-            d_tags.append("meridian_disk")
-        meshes.append(
-            SurfaceMesh(
-                entity_id=f"{entity_id}_d{idx}" if len(phis) > 1 else entity_id,
-                verts=verts,
-                normals=normals,
-                tris=tris,
-                ao=ao,
-                role=role,
-                tags=d_tags,
-                label_latex=label_latex if idx == 0 else None,
-                two_sided=True,
-                boundary_loops=[],
-                skip_silhouette=True,
-                container_id=host_id,
-                transparent_shell=True,
-                flat_fill_polygon=list(rim_pts),
-            )
-        )
-        rims.append(
-            Curve3D(
-                entity_id=f"{entity_id}_rim{idx}",
-                points=rim_pts,
-                closed=True,
-                selector_path=("Submanifold", "Curve"),
-                role=role,
-                tags=d_tags,
-                host_surface_id=host_id,
-                surface_normals=rim_nrms,
-            )
-        )
-    return meshes, rims
-
-
-def build_solid_torus_core_curve(
-    entity_id: str,
-    frame: TorusFrame3D,
-    *,
-    role: str = "emphasis",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-) -> Curve3D:
-    n_s = 160
-    cx, cy, cz = frame.center
-    pts: List[Vec3] = []
-    for k in range(n_s):
-        phi = 2.0 * math.pi * k / n_s
-        cp, sp = math.cos(phi), math.sin(phi)
-        if frame.axis == "y":
-            pts.append((cx + frame.R * cp, cy, cz + frame.R * sp))
-        else:
-            pts.append((cx + frame.R * cp, cy + frame.R * sp, cz))
-    return Curve3D(
-        entity_id=entity_id,
-        points=pts,
-        closed=True,
-        selector_path=("SpatialGraph", "Edge"),
-        role=role,
-        tags=list(tags or []),
-        label_latex=label_latex,
-        host_surface_id=None,
-    )
-
-
-def build_solid_torus_dual_spine_curve(
-    entity_id: str,
-    frame: TorusFrame3D,
-    *,
-    container_sphere: Optional[SphereFrame3D] = None,
-    role: str = "emphasis",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-) -> Curve3D:
-    """Build the canonical dual linking circle in B^3 \\ V (or R^3 \\ V), linking Core(V) with |lk| = 1."""
-    n_s = 160
-    cx, cy, cz = frame.center
-    pts: List[Vec3] = []
-    if frame.axis == "y":
-        # Horizontal circle in z = cz passing through the hole of the vertical torus and wrapping around the right tube
-        xc = cx + frame.R
-        if container_sphere is not None:
-            r_s = container_sphere.radius
-            # Keep left side inside torus hole near cx and right side comfortably inside container_sphere
-            max_right = (container_sphere.center[0] + 0.80 * r_s) - xc
-            r_link = min(max_right, max(frame.r * 2.15, frame.R * 1.04))
-        else:
-            r_link = max(frame.r * 2.15, frame.R * 1.04)
-        for k in range(n_s):
-            t = 2.0 * math.pi * k / n_s
-            pts.append((xc + r_link * math.cos(t), cy + r_link * math.sin(t), cz))
-    else:
-        # Vertical circle in y = cy passing through the hole of the horizontal torus and wrapping around the right tube
-        xc = cx + frame.R
-        r_link = max(frame.r * 2.15, frame.R * 1.04)
-        if container_sphere is not None:
-            max_right = (container_sphere.center[0] + 0.82 * container_sphere.radius) - xc
-            r_link = min(r_link, max(frame.r * 1.65, max_right))
-        for k in range(n_s):
-            t = 2.0 * math.pi * k / n_s
-            pts.append((xc + r_link * math.cos(t), cy, cz + r_link * math.sin(t)))
-    return Curve3D(
-        entity_id=entity_id,
-        points=pts,
-        closed=True,
-        selector_path=("SpatialGraph", "Edge"),
-        role=role,
-        tags=list(tags or []),
-        label_latex=label_latex,
-        host_surface_id=None,
-    )
-
-
-def build_tangent_spheres(
-    entity_id: str,
-    count: int,
-    layout: str,
-    *,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-) -> Tuple[List[SurfaceMesh], List[SphereFrame3D]]:
-    """Build a tangent ring or tangent chain of `count` equal 2-spheres touching at exact points."""
-    count = max(2, count)
-    r_s = 0.72
-    meshes: List[SurfaceMesh] = []
-    frames: List[SphereFrame3D] = []
-    if layout == "tangent_ring":
-        ring_r = r_s / math.sin(math.pi / count)
-        for idx in range(count):
-            ang = 2.0 * math.pi * idx / count + math.pi / count
-            center = (ring_r * math.cos(ang), ring_r * math.sin(ang), 0.0)
-            frames.append(SphereFrame3D(center=center, radius=r_s))
-            meshes.append(
-                build_sphere_mesh_at(
-                    entity_id=f"{entity_id}_s{idx}",
-                    center=center,
-                    R=r_s,
-                    role=role,
-                    tags=list(tags or []),
-                    container_id=entity_id,
-                )
-            )
-    else:
-        # tangent_chain along x-axis
-        for idx in range(count):
-            ox = (idx - 0.5 * (count - 1)) * (2.0 * r_s)
-            center = (ox, 0.0, 0.0)
-            frames.append(SphereFrame3D(center=center, radius=r_s))
-            meshes.append(
-                build_sphere_mesh_at(
-                    entity_id=f"{entity_id}_s{idx}",
-                    center=center,
-                    R=r_s,
-                    role=role,
-                    tags=list(tags or []),
-                    container_id=entity_id,
-                )
-            )
-    if meshes and label_latex:
-        meshes[0].label_latex = label_latex
-    return meshes, frames
-
 
 def torus_point_normal(theta: float, phi: float, R: float = TORUS_R, r: float = TORUS_r) -> Tuple[Vec3, Vec3]:
     ct, st = math.cos(theta), math.sin(theta)
@@ -2302,898 +1622,6 @@ def synthesize_curve_on_genus_surface(
 
 
 # ============================================================================
-# 2B. C_n-Symmetric Cyclic Covering Surfaces (Capability 3) & CW Complexes (Cap 1)
-# ============================================================================
-
-
-class SymmetricGenusSurfaceField:
-    """C^2-smooth signed distance field for an n-sheeted cyclic covering surface Sigma_{1 + n*(g-1)}.
-
-    Consists of 1 central hub handle at the origin smoothly joined to `n_arms`
-    rotationally symmetric radial arms, each carrying `arm_handles = g - 1` handles.
-    """
-
-    def __init__(self, n_arms: int, arm_handles: int) -> None:
-        self.n_arms = max(2, n_arms)
-        self.arm_handles = max(1, arm_handles)
-        self.g = 1 + self.n_arms * self.arm_handles
-
-        # Central hub torus parameters
-        self.R_hub = 0.86
-        self.r_hub = 0.40
-        # Radial arm handle parameters (gently elongated along each arm axis)
-        self.R_arm = 0.64
-        self.r_arm = 0.36
-        self.sx_arm = 1.12
-        self.sy_arm = 0.88
-        self.blend_k = 0.34
-
-        # Arm angles: arm 0 points straight up (+y, pi/2), counter-clockwise C_n symmetry
-        self.arm_angles: List[float] = [
-            0.5 * math.pi + 2.0 * math.pi * j / self.n_arms for j in range(self.n_arms)
-        ]
-        # Minimum first-handle radial distance guaranteeing open holes and clean valleys between arms
-        half_width_arm = self.R_arm * self.sy_arm + self.r_arm
-        min_sep_arms = (half_width_arm + 0.16) / max(0.25, math.sin(math.pi / self.n_arms))
-        self.rho_1 = max(self.R_hub + self.R_arm * self.sx_arm + 0.24, min_sep_arms)
-        self.arm_step = 2.0 * self.R_arm * self.sx_arm + 0.04
-
-        # Precompute (cx, cy, cos_a, sin_a) for every arm handle
-        self.arm_handle_specs: List[Tuple[float, float, float, float]] = []
-        for ang in self.arm_angles:
-            ca, sa = math.cos(ang), math.sin(ang)
-            for h in range(self.arm_handles):
-                rho = self.rho_1 + h * self.arm_step
-                self.arm_handle_specs.append((rho * ca, rho * sa, ca, sa))
-
-        # Valley angles midway between adjacent arms, ordered CCW starting from bottom (-pi/2)
-        raw_valleys = [(a + math.pi / self.n_arms) % (2.0 * math.pi) for a in self.arm_angles]
-        target_bottom = 1.5 * math.pi
-        best_idx = min(
-            range(len(raw_valleys)),
-            key=lambda i: min(abs(raw_valleys[i] - target_bottom), 2.0 * math.pi - abs(raw_valleys[i] - target_bottom)),
-        )
-        raw_valleys.sort()
-        # Re-find bottom valley after sorting CCW
-        best_idx = min(
-            range(len(raw_valleys)),
-            key=lambda i: min(abs(raw_valleys[i] - target_bottom), 2.0 * math.pi - abs(raw_valleys[i] - target_bottom)),
-        )
-        self.valley_angles: List[float] = raw_valleys[best_idx:] + raw_valleys[:best_idx]
-        self.max_radius = self.rho_1 + (self.arm_handles - 1) * self.arm_step + self.R_arm * self.sx_arm + self.r_arm
-
-    def sdf(self, x: float, y: float, z: float) -> float:
-        # Central hub torus
-        q0 = math.hypot(x, y) - self.R_hub
-        d = math.hypot(q0, z) - self.r_hub
-        k = self.blend_k
-        R_a = self.R_arm
-        r_a = self.r_arm
-        inv_sx = 1.0 / self.sx_arm
-        inv_sy = 1.0 / self.sy_arm
-        for hx, hy, ca, sa in self.arm_handle_specs:
-            dx = x - hx
-            dy = y - hy
-            # Local coords: u along arm axis, v perpendicular to arm axis
-            u = dx * ca + dy * sa
-            v = -dx * sa + dy * ca
-            q = math.hypot(u * inv_sx, v * inv_sy) - R_a
-            di = math.hypot(q, z) - r_a
-            d = _smin_cubic(d, di, k)
-        return d
-
-    def grad(self, x: float, y: float, z: float, eps: float = 2e-4) -> Vec3:
-        fx = (self.sdf(x + eps, y, z) - self.sdf(x - eps, y, z)) / (2.0 * eps)
-        fy = (self.sdf(x, y + eps, z) - self.sdf(x, y - eps, z)) / (2.0 * eps)
-        fz = (self.sdf(x, y, z + eps) - self.sdf(x, y, z - eps)) / (2.0 * eps)
-        return (fx, fy, fz)
-
-    def normal(self, p: Vec3) -> Vec3:
-        return v_norm(self.grad(p[0], p[1], p[2]))
-
-    def project(self, p: Vec3, steps: int = 5) -> Vec3:
-        x, y, z = p
-        for _ in range(steps):
-            val = self.sdf(x, y, z)
-            if abs(val) < 1e-6:
-                break
-            gx, gy, gz = self.grad(x, y, z)
-            g2 = gx * gx + gy * gy + gz * gz
-            if g2 < 1e-12:
-                break
-            st = val / g2
-            x -= st * gx
-            y -= st * gy
-            z -= st * gz
-        return (x, y, z)
-
-    def ao_at(self, p: Vec3) -> float:
-        x, y, _ = p
-        best_inner = 0.0
-        rho0 = math.hypot(x, y)
-        if rho0 < self.R_hub:
-            best_inner = max(0.0, min(1.0, (self.R_hub - rho0) / (self.r_hub + 0.05)))
-        for hx, hy, ca, sa in self.arm_handle_specs:
-            dx, dy = x - hx, y - hy
-            u = (dx * ca + dy * sa) / self.sx_arm
-            v = (-dx * sa + dy * ca) / self.sy_arm
-            rho = math.hypot(u, v)
-            if rho < self.R_arm:
-                inner = max(0.0, min(1.0, (self.R_arm - rho) / (self.r_arm + 0.05)))
-                if inner > best_inner:
-                    best_inner = inner
-        return min(1.0, (best_inner ** 1.3) * 0.85)
-
-
-def build_symmetric_genus_surface_mesh(
-    entity_id: str,
-    field_obj: SymmetricGenusSurfaceField,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-) -> Tuple[SurfaceMesh, SymmetricGenusSurfaceField]:
-    """Extract a clean watertight C^2-normal mesh of a C_n-symmetric covering surface via Dual Surface Nets."""
-    lim = field_obj.max_radius + 0.30
-    x_min, x_max = -lim, lim
-    y_min, y_max = -lim, lim
-    z_min, z_max = -(field_obj.r_hub + 0.28), (field_obj.r_hub + 0.28)
-
-    step = 0.125 if field_obj.n_arms <= 4 else 0.135
-    nx = max(16, int(math.ceil((x_max - x_min) / step)))
-    ny = max(16, int(math.ceil((y_max - y_min) / step)))
-    nz = max(10, int(math.ceil((z_max - z_min) / step)))
-    dx = (x_max - x_min) / nx
-    dy = (y_max - y_min) / ny
-    dz = (z_max - z_min) / nz
-
-    bs = 4
-    half_diag = 0.5 * math.sqrt((bs * dx) ** 2 + (bs * dy) ** 2 + (bs * dz) ** 2) + step * 1.6
-    sdf_fn = field_obj.sdf
-
-    grid_vals: Dict[Tuple[int, int, int], float] = {}
-    active_cells: List[Tuple[int, int, int]] = []
-
-    for bx in range(0, nx, bs):
-        cx = x_min + (bx + 0.5 * min(bs, nx - bx)) * dx
-        for by in range(0, ny, bs):
-            cy = y_min + (by + 0.5 * min(bs, ny - by)) * dy
-            for bz in range(0, nz, bs):
-                cz = z_min + (bz + 0.5 * min(bs, nz - bz)) * dz
-                if abs(sdf_fn(cx, cy, cz)) > half_diag:
-                    continue
-                ix1 = min(nx, bx + bs)
-                iy1 = min(ny, by + bs)
-                iz1 = min(nz, bz + bs)
-                for ix in range(bx, ix1 + 1):
-                    px = x_min + ix * dx
-                    for iy in range(by, iy1 + 1):
-                        py = y_min + iy * dy
-                        for iz in range(bz, iz1 + 1):
-                            key = (ix, iy, iz)
-                            if key not in grid_vals:
-                                grid_vals[key] = sdf_fn(px, py, z_min + iz * dz)
-                for ix in range(bx, ix1):
-                    for iy in range(by, iy1):
-                        for iz in range(bz, iz1):
-                            active_cells.append((ix, iy, iz))
-
-    corners = (
-        (0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0),
-        (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1),
-    )
-    cube_edges = (
-        (0, 1), (2, 3), (4, 5), (6, 7),
-        (0, 2), (1, 3), (4, 6), (5, 7),
-        (0, 4), (1, 5), (2, 6), (3, 7),
-    )
-
-    cell_vid: Dict[Tuple[int, int, int], int] = {}
-    verts: List[Vec3] = []
-    normals: List[Vec3] = []
-    ao: List[float] = []
-
-    for ix, iy, iz in active_cells:
-        cvals = [grid_vals[(ix + ox, iy + oy, iz + oz)] for ox, oy, oz in corners]
-        has_neg = any(v < 0.0 for v in cvals)
-        has_pos = any(v >= 0.0 for v in cvals)
-        if not (has_neg and has_pos):
-            continue
-        sx = sy = sz = 0.0
-        cnt = 0
-        for a, b in cube_edges:
-            va, vb = cvals[a], cvals[b]
-            if (va < 0.0) != (vb < 0.0):
-                t = va / (va - vb)
-                ca, cb = corners[a], corners[b]
-                sx += (ix + ca[0] + t * (cb[0] - ca[0])) * dx + x_min
-                sy += (iy + ca[1] + t * (cb[1] - ca[1])) * dy + y_min
-                sz += (iz + ca[2] + t * (cb[2] - ca[2])) * dz + z_min
-                cnt += 1
-        if cnt == 0:
-            continue
-        p = field_obj.project((sx / cnt, sy / cnt, sz / cnt), steps=3)
-        cell_vid[(ix, iy, iz)] = len(verts)
-        verts.append(p)
-        normals.append(field_obj.normal(p))
-        ao.append(field_obj.ao_at(p))
-
-    tris: List[Tuple[int, int, int]] = []
-    get_v = cell_vid.get
-
-    for (ix, iy, iz), v000 in cell_vid.items():
-        val0 = grid_vals[(ix, iy, iz)]
-        if ix < nx and iy > 0 and iz > 0:
-            val1 = grid_vals.get((ix + 1, iy, iz))
-            if val1 is not None and (val0 < 0.0) != (val1 < 0.0):
-                c0, c1, c2, c3 = v000, get_v((ix, iy - 1, iz)), get_v((ix, iy - 1, iz - 1)), get_v((ix, iy, iz - 1))
-                if c1 is not None and c2 is not None and c3 is not None:
-                    if val0 < 0.0:
-                        tris.append((c0, c1, c2))
-                        tris.append((c0, c2, c3))
-                    else:
-                        tris.append((c0, c2, c1))
-                        tris.append((c0, c3, c2))
-        if iy < ny and ix > 0 and iz > 0:
-            val1 = grid_vals.get((ix, iy + 1, iz))
-            if val1 is not None and (val0 < 0.0) != (val1 < 0.0):
-                c0, c1, c2, c3 = v000, get_v((ix, iy, iz - 1)), get_v((ix - 1, iy, iz - 1)), get_v((ix - 1, iy, iz))
-                if c1 is not None and c2 is not None and c3 is not None:
-                    if val0 < 0.0:
-                        tris.append((c0, c1, c2))
-                        tris.append((c0, c2, c3))
-                    else:
-                        tris.append((c0, c2, c1))
-                        tris.append((c0, c3, c2))
-        if iz < nz and ix > 0 and iy > 0:
-            val1 = grid_vals.get((ix, iy, iz + 1))
-            if val1 is not None and (val0 < 0.0) != (val1 < 0.0):
-                c0, c1, c2, c3 = v000, get_v((ix - 1, iy, iz)), get_v((ix - 1, iy - 1, iz)), get_v((ix, iy - 1, iz))
-                if c1 is not None and c2 is not None and c3 is not None:
-                    if val0 < 0.0:
-                        tris.append((c0, c1, c2))
-                        tris.append((c0, c2, c3))
-                    else:
-                        tris.append((c0, c2, c1))
-                        tris.append((c0, c3, c2))
-
-    mesh = SurfaceMesh(
-        entity_id=entity_id,
-        verts=verts,
-        normals=normals,
-        tris=tris,
-        ao=ao,
-        role=role,
-        tags=list(tags or []),
-    )
-    return mesh, field_obj
-
-
-def synthesize_cover_lift_curves(
-    curve_ent: IRCurveOnSurface,
-    field_obj: SymmetricGenusSurfaceField,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-) -> List[Curve3D]:
-    """Synthesize lifted preimage circles C_k encircling the radial hub bridges of an n-sheeted cover."""
-    pl = (curve_ent.placement or "all").strip().lower()
-    if pl == "all":
-        indices = list(range(1, field_obj.n_arms + 1))
-    else:
-        try:
-            k_one = max(1, min(field_obj.n_arms, int(pl)))
-        except ValueError:
-            k_one = 1
-        indices = [k_one]
-
-    curves: List[Curve3D] = []
-    n_samp = 72
-    for out_idx, k_sheet in enumerate(indices):
-        ang = field_obj.valley_angles[k_sheet - 1]
-        ca, sa = math.cos(ang), math.sin(ang)
-        # Scan radial line at z=0 to bracket the solid bridge [rho_in, rho_out]
-        rho_in = field_obj.R_hub - field_obj.r_hub
-        rho_out = field_obj.R_hub + field_obj.r_hub
-        inside_rhos: List[float] = []
-        for s_i in range(1, 140):
-            rr = 0.05 * s_i
-            if field_obj.sdf(rr * ca, rr * sa, 0.0) < 0.0:
-                inside_rhos.append(rr)
-            elif inside_rhos:
-                break
-        if inside_rhos:
-            rho_in = inside_rhos[0]
-            rho_out = inside_rhos[-1]
-        rho_mid = 0.5 * (rho_in + rho_out)
-
-        pts: List[Vec3] = []
-        for j in range(n_samp):
-            psi = 2.0 * math.pi * j / n_samp
-            dr = math.cos(psi)
-            dz = math.sin(psi)
-            lo, hi = 0.0, 1.4
-            for _ in range(18):
-                mid = 0.5 * (lo + hi)
-                rr = rho_mid + mid * dr
-                zz = mid * dz
-                if field_obj.sdf(rr * ca, rr * sa, zz) < 0.0:
-                    lo = mid
-                else:
-                    hi = mid
-            dist = 0.5 * (lo + hi)
-            rr = rho_mid + dist * dr
-            zz = dist * dz
-            pts.append(field_obj.project((rr * ca, rr * sa, zz)))
-
-        nrms = [field_obj.normal(p) for p in pts]
-        c_tags = list(tags or [])
-        if "cover_lift" not in c_tags:
-            c_tags.append("cover_lift")
-        curves.append(
-            Curve3D(
-                entity_id=f"{curve_ent.id}_s{k_sheet}" if len(indices) > 1 else curve_ent.id,
-                points=pts,
-                closed=True,
-                selector_path=("Submanifold", "Curve"),
-                role=role,
-                tags=c_tags,
-                label_latex=label_latex if out_idx == 0 else None,
-                host_surface_id=curve_ent.host_surface,
-                surface_normals=nrms,
-            )
-        )
-    return curves
-
-
-def build_pinched_sphere_balloon(
-    entity_id: str,
-    axis_dir: Vec3,
-    *,
-    length: float = 1.65,
-    max_radius: float = 0.42,
-    nu: int = 36,
-    nv: int = 44,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    container_id: Optional[str] = None,
-) -> Tuple[SurfaceMesh, Curve3D]:
-    """Build a C^infty smooth teardrop/balloon 2-sphere pinched to the wedge basepoint (0,0,0) + latitude circle."""
-    ax = v_norm(axis_dir)
-    ref = (0.0, 1.0, 0.0) if abs(ax[1]) < 0.9 else (1.0, 0.0, 0.0)
-    b1 = v_norm(v_cross(ref, ax))
-    b2 = v_norm(v_cross(ax, b1))
-
-    # Parametric profile u in [0, pi]:
-    #   z_loc(u) = length * 0.5 * (1 - cos u)
-    #   r_loc(u) = max_radius * 1.18 * sin(u) * (sin(u / 2) ** 1.15)
-    # Smooth hemispherical dome at u=pi, clean pinch to (0,0,0) at u=0!
-    r_scale = max_radius * 1.18
-
-    def profile(u: float) -> Tuple[float, float, float, float]:
-        su = math.sin(u)
-        cu = math.cos(u)
-        sh = math.sin(0.5 * u)
-        ch = math.cos(0.5 * u)
-        z_l = 0.5 * length * (1.0 - cu)
-        dz_du = 0.5 * length * su
-        if sh < 1e-8:
-            r_l = 0.0
-            dr_du = 0.0
-        else:
-            p_sh = sh ** 1.15
-            r_l = r_scale * su * p_sh
-            dr_du = r_scale * (cu * p_sh + su * 1.15 * (sh ** 0.15) * 0.5 * ch)
-        return z_l, r_l, dz_du, dr_du
-
-    verts: List[Vec3] = []
-    normals: List[Vec3] = []
-    ao: List[float] = []
-
-    for iu in range(nu + 1):
-        u = math.pi * iu / nu
-        z_l, r_l, dz_du, dr_du = profile(u)
-        for iv in range(nv):
-            phi = 2.0 * math.pi * iv / nv
-            cp, sp = math.cos(phi), math.sin(phi)
-            rad_dir = (cp * b1[0] + sp * b2[0], cp * b1[1] + sp * b2[1], cp * b1[2] + sp * b2[2])
-            pos = (
-                z_l * ax[0] + r_l * rad_dir[0],
-                z_l * ax[1] + r_l * rad_dir[1],
-                z_l * ax[2] + r_l * rad_dir[2],
-            )
-            if iu == 0:
-                nrm = (-ax[0], -ax[1], -ax[2])
-            elif iu == nu:
-                nrm = ax
-            else:
-                # Outward normal in (rad_dir, ax) plane is proportional to (dz_du * rad_dir - dr_du * ax)
-                nx_v = dz_du * rad_dir[0] - dr_du * ax[0]
-                ny_v = dz_du * rad_dir[1] - dr_du * ax[1]
-                nz_v = dz_du * rad_dir[2] - dr_du * ax[2]
-                nrm = v_norm((nx_v, ny_v, nz_v))
-            verts.append(pos)
-            normals.append(nrm)
-            # Subtle ambient occlusion near the wedge pinch
-            ao.append(max(0.0, (1.0 - iu / nu) ** 2.2) * 0.45)
-
-    tris: List[Tuple[int, int, int]] = []
-    for iu in range(nu):
-        for iv in range(nv):
-            ivn = (iv + 1) % nv
-            a = iu * nv + iv
-            b = iu * nv + ivn
-            c = (iu + 1) * nv + ivn
-            d = (iu + 1) * nv + iv
-            if iu > 0:
-                tris.append((a, b, c))
-            if iu < nu - 1:
-                tris.append((a, c, d))
-
-    mesh = SurfaceMesh(
-        entity_id=entity_id,
-        verts=verts,
-        normals=normals,
-        tris=tris,
-        ao=ao,
-        role=role,
-        tags=list(tags or []),
-        container_id=container_id,
-    )
-
-    # Latitude reference circle around the plump outer dome (u0 = 0.67 * pi)
-    u0 = 0.67 * math.pi
-    z0, r0, dz0, dr0 = profile(u0)
-    lat_pts: List[Vec3] = []
-    lat_nrms: List[Vec3] = []
-    n_lat = 96
-    for k in range(n_lat):
-        phi = 2.0 * math.pi * k / n_lat
-        cp, sp = math.cos(phi), math.sin(phi)
-        rad_dir = (cp * b1[0] + sp * b2[0], cp * b1[1] + sp * b2[1], cp * b1[2] + sp * b2[2])
-        lat_pts.append((
-            z0 * ax[0] + r0 * rad_dir[0],
-            z0 * ax[1] + r0 * rad_dir[1],
-            z0 * ax[2] + r0 * rad_dir[2],
-        ))
-        lat_nrms.append(v_norm((
-            dz0 * rad_dir[0] - dr0 * ax[0],
-            dz0 * rad_dir[1] - dr0 * ax[1],
-            dz0 * rad_dir[2] - dr0 * ax[2],
-        )))
-
-    lat_curve = Curve3D(
-        entity_id=f"{entity_id}_lat",
-        points=lat_pts,
-        closed=True,
-        selector_path=("Submanifold", "Curve"),
-        role="auxiliary",
-        tags=["equator"],
-        host_surface_id=entity_id,
-        surface_normals=lat_nrms,
-    )
-    return mesh, lat_curve
-
-
-def build_wedge_sum_geometry(
-    entity_id: str,
-    n_spheres: int,
-    n_circles: int,
-    n_tori: int = 0,
-    *,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-) -> Tuple[List[SurfaceMesh], List[Curve3D]]:
-    """Build 3D geometry for a pointed wedge sum (V S^2) v (V S^1) v (V T^2) meeting at (0,0,0)."""
-    meshes: List[SurfaceMesh] = []
-    curves: List[Curve3D] = []
-
-    if n_tori > 0 and n_spheres == 1 and n_circles == 0 and n_tori == 1:
-        # Standalone exterior wedge sum S^2 v T^2 meeting cleanly at the origin (0,0,0)
-        r_s = 1.05
-        sf = SphereFrame3D(center=(-r_s, 0.0, 0.0), radius=r_s)
-        s_mesh = build_sphere_mesh_at(
-            f"{entity_id}_s0", center=sf.center, R=sf.radius, role=role, tags=list(tags or []), container_id=entity_id
-        )
-        if label_latex:
-            s_mesh.label_latex = label_latex
-        meshes.append(s_mesh)
-        curves.append(
-            build_equator_curve(
-                f"{entity_id}_seq0",
-                sphere_frame=sf,
-                placement="horizontal",
-                role="auxiliary",
-                tags=["equator"],
-                host_id=s_mesh.entity_id,
-            )
-        )
-        tf = TorusFrame3D(center=(0.82 + 0.34, 0.0, 0.0), R=0.82, r=0.34, axis="z")
-        t_mesh = build_torus_mesh_from_frame(
-            f"{entity_id}_t0", tf, role=role, tags=list(tags or []), container_id=entity_id
-        )
-        meshes.append(t_mesh)
-        curves.extend(
-            build_meridian_curves_on_torus(
-                f"{entity_id}_tmer0", tf, multiplicity=2, role="auxiliary", tags=["meridian"], host_id=t_mesh.entity_id
-            )
-        )
-        return meshes, curves
-
-    if n_spheres > 0:
-        if n_circles > 0:
-            if n_spheres == 1:
-                angs = [0.5 * math.pi]
-            elif n_spheres == 2:
-                angs = [math.radians(48.0), math.radians(132.0)]
-            else:
-                lo_a, hi_a = math.radians(14.0), math.radians(166.0)
-                angs = [lo_a + (hi_a - lo_a) * i / (n_spheres - 1) for i in range(n_spheres)]
-        else:
-            angs = [0.5 * math.pi + 2.0 * math.pi * i / n_spheres for i in range(n_spheres)]
-
-        max_r = 0.40 if n_spheres <= 4 else max(0.24, 1.55 / n_spheres)
-        for idx, ang in enumerate(angs):
-            # Slight gentle forward bouquet tilt (-y) so all balloon latitude circles open cleanly in 3D
-            axis_d = v_norm((math.cos(ang), -0.26, math.sin(ang)))
-            m_i, c_i = build_pinched_sphere_balloon(
-                f"{entity_id}_s{idx}",
-                axis_d,
-                length=1.62,
-                max_radius=max_r,
-                role=role,
-                tags=list(tags or []),
-                container_id=entity_id,
-            )
-            if idx == 0 and label_latex:
-                m_i.label_latex = label_latex
-            meshes.append(m_i)
-            curves.append(c_i)
-
-    if n_tori > 0:
-        for t_idx in range(n_tori):
-            ang = 2.0 * math.pi * t_idx / max(1, n_tori)
-            rt, r_tube = 0.78, 0.30
-            shift = rt + r_tube
-            tf = TorusFrame3D(center=(shift * math.cos(ang), shift * math.sin(ang), 0.0), R=rt, r=r_tube, axis="z")
-            t_mesh = build_torus_mesh_from_frame(
-                f"{entity_id}_t{t_idx}", tf, role=role, tags=list(tags or []), container_id=entity_id
-            )
-            meshes.append(t_mesh)
-
-    if n_circles > 0:
-        if n_spheres > 0:
-            if n_circles == 1:
-                c_angs = [-0.5 * math.pi]
-            else:
-                lo_c, hi_c = math.radians(-145.0), math.radians(-35.0)
-                c_angs = [lo_c + (hi_c - lo_c) * j / (n_circles - 1) for j in range(n_circles)]
-        else:
-            c_angs = [2.0 * math.pi * j / n_circles for j in range(n_circles)]
-
-        n_samp = 120
-        for idx, c_ang in enumerate(c_angs):
-            ca, sa = math.cos(c_ang), math.sin(c_ang)
-            # Local axes in xz-plane: u_dir along loop axis, v_dir perpendicular
-            u_x, u_z = ca, sa
-            v_x, v_z = -sa, ca
-            L_c = 1.54
-            W_c = 0.72 if n_circles == 1 else max(0.36, 0.85 / n_circles)
-            pts_l: List[Vec3] = []
-            for k in range(n_samp):
-                t = 2.0 * math.pi * k / n_samp
-                s = 0.5 * (1.0 - math.cos(t))
-                along = L_c * (s ** 0.82)
-                side = W_c * math.sin(t) * (0.42 + 0.68 * s)
-                pts_l.append((along * u_x + side * v_x, 0.0, along * u_z + side * v_z))
-            curves.append(
-                Curve3D(
-                    entity_id=f"{entity_id}_c{idx}",
-                    points=pts_l,
-                    closed=True,
-                    selector_path=("SpatialGraph", "Edge"),
-                    role=role,
-                    tags=list(tags or []) + ["wedge_loop"],
-                    label_latex=label_latex if (n_spheres == 0 and idx == 0) else None,
-                    host_surface_id=None,
-                )
-            )
-
-    return meshes, curves
-
-
-def build_unlink_complement_retract_geometry(
-    entity_id: str,
-    k: int,
-    *,
-    role: str = "shell",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-) -> Tuple[List[SurfaceMesh], List[Curve3D], List[Point3D], List[List[Vec3]], float]:
-    """Build exact 3D deformation retract (V_k S^1) v (V_k S^2) of R^3 \\ unlink_k meeting at x_0 = (0,0,0).
-
-    Geometry (distinct horizontal-ring / vertical-bouquet 3D layout):
-      - For k=1,2: exact round translucent 2-spheres tangent strictly at x_0 = (0,0,0)
-      - For k>=3: smooth pinched balloon spheres meeting radially at x_0 = (0,0,0)
-      - Coupled obstacle circles A_1, ..., A_k lie horizontally in z = 0, concentric inside each sphere
-      - Vertical Lissajous S^1 loops anchored at x_0 arch cleanly over/under and pierce each ring center
-    """
-    k = max(1, k)
-    meshes: List[SurfaceMesh] = []
-    curves: List[Curve3D] = []
-    points: List[Point3D] = []
-    link_centerlines: List[List[Vec3]] = []
-
-    base_tags = list(tags or [])
-    shell_tags = base_tags + (["outer_shell"] if "outer_shell" not in base_tags else [])
-    n_ring = 128
-    n_loop = 144
-
-    if k <= 2:
-        r_s = 1.16 if k == 2 else 1.24
-        r_ring = 0.46 * r_s
-        h_loop = 0.41 * r_s
-        tube_r = 0.068
-        dirs = [(-1.0, 0.0), (1.0, 0.0)] if k == 2 else [(1.0, 0.0)]
-
-        for idx, (dx, dy) in enumerate(dirs):
-            center = (dx * r_s, dy * r_s, 0.0)
-            sf = SphereFrame3D(center=center, radius=r_s)
-            s_mesh = build_sphere_mesh_at(
-                f"{entity_id}_s{idx}",
-                center=sf.center,
-                R=sf.radius,
-                role="shell",
-                tags=shell_tags,
-                container_id=entity_id,
-            )
-            s_mesh.transparent_shell = True
-            meshes.append(s_mesh)
-            curves.append(
-                build_equator_curve(
-                    f"{entity_id}_eq{idx}",
-                    sphere_frame=sf,
-                    placement="horizontal",
-                    role="auxiliary",
-                    tags=["equator"],
-                    host_id=s_mesh.entity_id,
-                )
-            )
-
-            # Horizontal obstacle circle concentric inside S_i^2
-            ring_pts: List[Vec3] = []
-            for j in range(n_ring):
-                th = 2.0 * math.pi * j / n_ring
-                ring_pts.append((center[0] + r_ring * math.cos(th), center[1] + r_ring * math.sin(th), 0.0))
-            link_centerlines.append(ring_pts)
-
-            # Smooth vertical Lissajous bouquet loop anchored at x_0 = (0,0,0), piercing ring center
-            sign_z = 1.0 if idx % 2 == 0 else -1.0
-            loop_pts: List[Vec3] = []
-            for j in range(n_loop):
-                u = math.pi * j / n_loop
-                s_u = math.sin(u)
-                rad_d = r_s * s_u
-                z_v = sign_z * h_loop * math.sin(2.0 * u)
-                loop_pts.append((dx * rad_d, dy * rad_d, z_v))
-            curves.append(
-                Curve3D(
-                    entity_id=f"{entity_id}_loop{idx}",
-                    points=loop_pts,
-                    closed=True,
-                    selector_path=("SpatialGraph", "Edge"),
-                    role="primary",
-                    tags=base_tags + ["wedge_loop"],
-                    host_surface_id=None,
-                )
-            )
-    else:
-        length = 1.85
-        max_r = max(0.42, min(0.68, 1.85 / k))
-        r_ring = 0.56 * max_r
-        h_loop = 0.72 * max_r
-        tube_r = 0.056
-        for idx in range(k):
-            ang = 2.0 * math.pi * idx / k
-            ca, sa = math.cos(ang), math.sin(ang)
-            m_i, c_i = build_pinched_sphere_balloon(
-                f"{entity_id}_s{idx}",
-                (ca, sa, 0.0),
-                length=length,
-                max_radius=max_r,
-                role="shell",
-                tags=shell_tags,
-                container_id=entity_id,
-            )
-            m_i.transparent_shell = True
-            meshes.append(m_i)
-            curves.append(c_i)
-
-            d_ctr = 0.62 * length
-            cx, cy = d_ctr * ca, d_ctr * sa
-            ring_pts = [
-                (cx + r_ring * math.cos(2.0 * math.pi * j / n_ring), cy + r_ring * math.sin(2.0 * math.pi * j / n_ring), 0.0)
-                for j in range(n_ring)
-            ]
-            link_centerlines.append(ring_pts)
-
-            loop_pts = [
-                (d_ctr * math.sin(math.pi * j / n_loop) * ca, d_ctr * math.sin(math.pi * j / n_loop) * sa, h_loop * math.sin(2.0 * math.pi * j / n_loop))
-                for j in range(n_loop)
-            ]
-            curves.append(
-                Curve3D(
-                    entity_id=f"{entity_id}_loop{idx}",
-                    points=loop_pts,
-                    closed=True,
-                    selector_path=("SpatialGraph", "Edge"),
-                    role="primary",
-                    tags=base_tags + ["wedge_loop"],
-                    host_surface_id=None,
-                )
-            )
-
-    points.append(
-        Point3D(
-            entity_id=f"{entity_id}_wedge_pt",
-            pos=(0.0, 0.0, 0.0),
-            selector_path=("Submanifold", "Vertex"),
-            role="primary",
-            tags=["cw_junction", "wedge_point"],
-            label_latex=label_latex,
-        )
-    )
-    return meshes, curves, points, link_centerlines, tube_r
-
-
-def build_hopf_complement_retract_geometry(
-    entity_id: str,
-    *,
-    role: str = "shell",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-) -> Tuple[List[SurfaceMesh], List[Curve3D], List[Point3D], List[List[Vec3]], float]:
-    """Build exact 3D deformation retract S^2 v (S^1 x S^1) of R^3 \\ HopfLink.
-
-    Exact metric wedge geometry (horizontal separating torus + symmetric orthogonal Hopf link):
-      - Outer sphere S^2: center (0,0,0), radius R_S = 1.65
-      - Horizontal separating torus T^2 (axis = z): R_T = 0.80, r_T = 0.28, center (-d, 0, 0)
-        with d = R_S - R_T - r_T = 0.57 so T^2 cap S^2 = {x_0} at the single exact point x_0 = (-R_S, 0, 0)
-      - Circle A (inside T^2): horizontal core circle of T^2 of radius R_T = 0.80
-      - Circle B (outside T^2, inside S^2): vertical circle in y = 0 of radius R_T = 0.80 centered at
-        (-d + R_T, 0, 0), passing through the dead center of T^2's hole with constant wall clearance 0.52
-    """
-    r_s = BALL3_R  # 1.65
-    r_maj = 0.78
-    r_min = 0.29
-    d_shift = r_s - r_maj - r_min  # 0.58 -> exact single-point tangency at (-r_s, 0, 0)
-    tube_r = 0.068
-
-    base_tags = list(tags or [])
-    outer_tags = base_tags + (["outer_shell"] if "outer_shell" not in base_tags else [])
-    inner_tags = base_tags + (["inner_shell"] if "inner_shell" not in base_tags else [])
-
-    sf = SphereFrame3D(center=(0.0, 0.0, 0.0), radius=r_s)
-    s_mesh = build_sphere_mesh_at(
-        f"{entity_id}_sphere",
-        center=sf.center,
-        R=sf.radius,
-        role="shell",
-        tags=outer_tags,
-        container_id=entity_id,
-    )
-    s_mesh.transparent_shell = True
-
-    tf = TorusFrame3D(center=(-d_shift, 0.0, 0.0), R=r_maj, r=r_min, axis="z")
-    t_mesh = build_torus_mesh_from_frame(
-        f"{entity_id}_torus",
-        tf,
-        role="shell",
-        tags=inner_tags,
-        container_id=entity_id,
-    )
-    t_mesh.transparent_shell = True
-
-    meshes = [s_mesh, t_mesh]
-    curves: List[Curve3D] = [
-        build_equator_curve(
-            f"{entity_id}_eq",
-            sphere_frame=sf,
-            placement="horizontal",
-            role="auxiliary",
-            tags=["equator"],
-            host_id=s_mesh.entity_id,
-        )
-    ]
-    # Two clean tube-cross-section meridians: one on the right tube (inside B) and one on the front-left tube,
-    # keeping the wedge tangency point x_0 = (-r_s, 0, 0) completely uncluttered.
-    for m_idx, m_phi in enumerate((0.0, -0.78 * math.pi)):
-        m_pts: List[Vec3] = []
-        m_nrms: List[Vec3] = []
-        for j in range(128):
-            th = 2.0 * math.pi * j / 128
-            p_m, n_m = torus_point_normal_frame(th, m_phi, tf)
-            m_pts.append(p_m)
-            m_nrms.append(n_m)
-        curves.append(
-            Curve3D(
-                entity_id=f"{entity_id}_mer_{m_idx}",
-                points=m_pts,
-                closed=True,
-                selector_path=("Submanifold", "Curve"),
-                role="auxiliary",
-                tags=["meridian"],
-                host_surface_id=t_mesh.entity_id,
-                surface_normals=m_nrms,
-            )
-        )
-
-    # Exact wedge tangency point x_0 = S^2 cap T^2 = (-r_s, 0, 0)
-    points = [
-        Point3D(
-            entity_id=f"{entity_id}_wedge_pt",
-            pos=(-r_s, 0.0, 0.0),
-            selector_path=("Submanifold", "Vertex"),
-            role="primary",
-            tags=["cw_junction", "wedge_point"],
-            host_surface_id=s_mesh.entity_id,
-            surface_normal=(-1.0, 0.0, 0.0),
-            label_latex=label_latex,
-        )
-    ]
-
-    # Coupled orthogonal Hopf link:
-    # - A (inside T^2): horizontal core circle of radius r_maj = 0.78 centered at (-0.58, 0, 0)
-    # - B (outside T^2, inside S^2): vertical circle in y = 0 of radius r_b = 0.90 centered at (+0.32, 0, 0),
-    #   passing through the exact center (-0.58, 0, 0) of T^2's hole and crossing T^2's silhouette steeply.
-    n_s = 160
-    circle_a: List[Vec3] = [
-        (-d_shift + r_maj * math.cos(2.0 * math.pi * k / n_s), r_maj * math.sin(2.0 * math.pi * k / n_s), 0.0)
-        for k in range(n_s)
-    ]
-    r_b = 0.90
-    xb = -d_shift + r_b  # +0.32 -> leftmost point at -0.58 (dead center of T^2 hole), rightmost at +1.22 < 1.65
-    circle_b: List[Vec3] = [
-        (xb + r_b * math.cos(2.0 * math.pi * k / n_s), 0.0, r_b * math.sin(2.0 * math.pi * k / n_s))
-        for k in range(n_s)
-    ]
-    return meshes, curves, points, [circle_a, circle_b], tube_r
-
-
-def build_sphere_chain_attached_arc(
-    entity_id: str,
-    count: int,
-    r_s: float = 0.72,
-    *,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-) -> Curve3D:
-    """Build a smooth 3D 1-cell arc joining the leftmost and rightmost poles of a tangent sphere chain."""
-    n_samp = 128
-    half_span = count * r_s
-    pts: List[Vec3] = []
-    for k in range(n_samp + 1):
-        s = k / n_samp
-        th = math.pi * s
-        st = math.sin(th)
-        x = -half_span * math.cos(th) - 0.34 * r_s * math.sin(2.0 * th)
-        y = -1.48 * r_s * (st ** 0.76)
-        z = -0.82 * r_s * (st ** 0.80)
-        pts.append((x, y, z))
-    return Curve3D(
-        entity_id=entity_id,
-        points=pts,
-        closed=False,
-        selector_path=("SpatialGraph", "Edge"),
-        role=role,
-        tags=list(tags or []) + ["attached_arc"],
-        host_surface_id=None,
-    )
-
-
-# ============================================================================
-# 3. Torus Geodesic Lattice Triangulation (SL(2,Z) Sheared 6-Regular Mesh)
-# ============================================================================
-
 
 def _relax_geodesic_arc_on_torus(
     pts: List[Vec3],
@@ -3610,144 +2038,6 @@ def build_klein_classic_mesh(entity_id: str, role: str = "primary", tags: Option
     mesh.guide_curves = guides
     return mesh
 
-
-def build_klein_figure8_spine(
-    entity_id: str,
-    mesh: SurfaceMesh,
-    role: str,
-    tags: List[str],
-    label: Optional[str],
-) -> List[Curve3D]:
-    """2-component complement spine of figure-8 Klein bottle relaxed via 3D distance field.
-
-    - C_ext (comp_1, unbounded exterior U_ext): loop threading through the central hole (0,0,0)
-    - C_in  (comp_2, bounded cavity U_in): (2,1)-cable winding twice inside the figure-8 lobes
-    Together C_ext and C_in have |lk| = 2, isotopic to Solomon's link 4_1^2.
-    """
-    R, s = 2.00, 0.94
-    df = MeshDistanceField(mesh.verts, mesh.tris, grid_res=24)
-
-    # C_in: (2,1)-cable centered along the medial axis inside the bounded figure-8 interior lobes
-    seed_in = [
-        (
-            (R + 0.58 * s * math.cos(0.5 * t)) * math.cos(t),
-            (R + 0.58 * s * math.cos(0.5 * t)) * math.sin(t),
-            0.58 * s * math.sin(0.5 * t),
-        )
-        for t in [4.0 * math.pi * k / 72 for k in range(72)]
-    ]
-    rel_in = relax_complement_spine(
-        seed_in, df, target_clearance=0.30, hard_min_clearance=0.16, iterations=8, smooth_weight=0.30, maximize_medial=False
-    )
-    c_in = _eval_catmull_rom_closed(rel_in, 160)
-
-    # C_ext: exterior loop threading cleanly through the central hole (0,0,0) & arching outward at phi_ext
-    phi_ext = -0.34
-    cp, sp = math.cos(phi_ext), math.sin(phi_ext)
-    rx_ext, rz_ext = 1.92, 1.88
-    seed_ext = [
-        (
-            (rx_ext - rx_ext * math.cos(ang)) * cp,
-            (rx_ext - rx_ext * math.cos(ang)) * sp,
-            rz_ext * math.sin(ang),
-        )
-        for ang in [2.0 * math.pi * k / 52 for k in range(52)]
-    ]
-    rel_ext = relax_complement_spine(
-        seed_ext, df, target_clearance=0.38, hard_min_clearance=0.20, iterations=8, smooth_weight=0.28, maximize_medial=False
-    )
-    c_ext = _eval_catmull_rom_closed(rel_ext, 104)
-
-    base_tags = list(tags)
-    if "complement_spine" not in base_tags:
-        base_tags.append("complement_spine")
-
-    lbl_ext = r"$C_{\text{ext}}$" if label else None
-    lbl_in = r"$C_{\text{in}}$" if label else None
-
-    return [
-        Curve3D(
-            entity_id=f"{entity_id}_ext",
-            points=c_ext,
-            closed=True,
-            selector_path=("SpatialGraph", "Edge"),
-            role=role,
-            tags=base_tags + ["comp_1"],
-            label_latex=lbl_ext,
-        ),
-        Curve3D(
-            entity_id=f"{entity_id}_in",
-            points=c_in,
-            closed=True,
-            selector_path=("SpatialGraph", "Edge"),
-            role=role,
-            tags=base_tags + ["comp_2"],
-            label_latex=lbl_in,
-        ),
-    ]
-
-
-def build_klein_classic_spine(
-    entity_id: str,
-    mesh: SurfaceMesh,
-    role: str,
-    tags: List[str],
-    label: Optional[str],
-) -> List[Curve3D]:
-    """Topologically exact, zero-collision 2-component complement spine of the classic glass Klein bottle.
-
-    - C_in  (bounded bulb cavity U_in): core loop of the bounded solid torus inside the lower
-            bulb encircling the inner descending funnel — never crosses the sealing wall disk.
-    - C_ext (unbounded exterior U_ext): loop threading cleanly through the wide arched handle
-            opening and wrapping around the outside of the arched handle neck.
-    Both curves are relaxed against MeshDistanceField(mesh) to guarantee zero wall collision.
-    """
-    df = MeshDistanceField(mesh.verts, mesh.tris, grid_res=22)
-
-    seed_in = [
-        (0.60 * math.cos(2.0 * math.pi * k / 44), 0.60 * math.sin(2.0 * math.pi * k / 44), -0.62)
-        for k in range(44)
-    ]
-    rel_in = relax_complement_spine(
-        seed_in, df, target_clearance=0.26, hard_min_clearance=0.14, iterations=10, smooth_weight=0.34, maximize_medial=True
-    )
-    c_in = _eval_catmull_rom_closed(rel_in, 88)
-
-    seed_ext = [
-        (1.46 - 0.62 * math.cos(2.0 * math.pi * k / 44), 0.62 * math.sin(2.0 * math.pi * k / 44), 0.88)
-        for k in range(44)
-    ]
-    rel_ext = relax_complement_spine(
-        seed_ext, df, target_clearance=0.28, hard_min_clearance=0.14, iterations=10, smooth_weight=0.34, maximize_medial=True
-    )
-    c_ext = _eval_catmull_rom_closed(rel_ext, 88)
-
-    base_tags = list(tags)
-    if "complement_spine" not in base_tags:
-        base_tags.append("complement_spine")
-
-    return [
-        Curve3D(
-            entity_id=f"{entity_id}_ext",
-            points=c_ext,
-            closed=True,
-            selector_path=("SpatialGraph", "Edge"),
-            role=role,
-            tags=base_tags + ["comp_1"],
-            label_latex=r"$C_{\text{ext}}$" if label else None,
-        ),
-        Curve3D(
-            entity_id=f"{entity_id}_in",
-            points=c_in,
-            closed=True,
-            selector_path=("SpatialGraph", "Edge"),
-            role=role,
-            tags=base_tags + ["comp_2"],
-            label_latex=r"$C_{\text{in}}$" if label else None,
-        ),
-    ]
-
-
 _SQRT5 = math.sqrt(5.0)
 _BOYS_R_TP = ((3.0 - _SQRT5) * 0.5) ** (1.0 / 3.0)  # Exact triple-point pole radius ≈ 0.7255626
 
@@ -3983,445 +2273,231 @@ def _torus_knot_curves_3d(
         curves.append(pts)
     return curves
 
+# ============================================================================
+# 4C. General 3D Artin Braid Closure & Composite Knot Engine (Zero Catalogs!)
+# ============================================================================
 
-def _prime_knot_curve_3d(name: str, mirror: bool = False) -> Tuple[List[Vec3], float]:
-    """Return mathematically verified 3D centerline and optimal tube radius for a prime knot."""
+
+def _smoothstep5(u: float) -> float:
+    return u * u * u * (u * (6.0 * u - 15.0) + 10.0)
+
+
+def _relax_3d_link_curves(
+    curves: List[List[Vec3]],
+    min_clearance: float = 0.28,
+    iterations: int = 12,
+) -> List[List[Vec3]]:
+    """Gentle 3D curve fairness + short-range ropelength repulsion preserving isotopy class."""
+    cur = [[list(p) for p in c] for c in curves]
+    c_clear2 = min_clearance * min_clearance
+    for _ in range(iterations):
+        nxt: List[List[List[float]]] = []
+        for ci, pts in enumerate(cur):
+            n = len(pts)
+            out_c: List[List[float]] = []
+            for i in range(n):
+                px, py, pz = pts[i]
+                pm = pts[(i - 1) % n]
+                pp = pts[(i + 1) % n]
+                fx = 0.24 * (0.5 * (pm[0] + pp[0]) - px)
+                fy = 0.24 * (0.5 * (pm[1] + pp[1]) - py)
+                fz = 0.14 * (0.5 * (pm[2] + pp[2]) - pz)
+
+                for cj, other in enumerate(cur):
+                    m = len(other)
+                    step = max(1, m // 80)
+                    for j in range(0, m, step):
+                        if ci == cj:
+                            gap = min((i - j) % n, (j - i) % n)
+                            if gap < max(6, n // 14):
+                                continue
+                        dx = px - other[j][0]
+                        dy = py - other[j][1]
+                        dz = pz - other[j][2]
+                        d2 = dx * dx + dy * dy + dz * dz
+                        if 1e-8 < d2 < c_clear2:
+                            d = math.sqrt(d2)
+                            push = 0.18 * (min_clearance - d) / d
+                            fx += push * dx
+                            fy += push * dy
+                            fz += push * dz
+                out_c.append([px + fx, py + fy, pz + fz])
+            nxt.append(out_c)
+        cur = nxt
+    return [[(p[0], p[1], p[2]) for p in c] for c in cur]
+
+
+def _braid_closure_curves_3d(
+    strands: int,
+    word: Sequence[Tuple[int, int]],
+    *,
+    mirror: bool = False,
+) -> Tuple[List[List[Vec3]], float]:
+    """Synthesize exact 3D space curves for the Alexander closure of ANY Artin braid word in B_n.
+
+    Sweeps the `strands` concentric tracks around theta in [0, 2*pi), smoothly swapping
+    adjacent radial tracks at each generator sigma_i^{+/-1} with C^2 over/under z-elevation,
+    then traces the exact induced permutation cycles into distinct closed link components.
+    """
+    n_str = max(2, strands)
+    m = len(word)
     z_mul = -1.0 if mirror else 1.0
 
-    if name == "unknot":
-        n = 128
-        pts = [(1.30 * math.cos(2.0 * math.pi * k / n), 1.30 * math.sin(2.0 * math.pi * k / n), 0.0) for k in range(n)]
-        return pts, 0.14
+    r_center = 1.16
+    dr = min(0.42, 0.88 / max(1, n_str - 1))
+    slot_radii = [r_center + (s - 0.5 * (n_str - 1)) * dr for s in range(n_str)]
+    z_amp = min(0.28, 0.72 * dr)
+    tube_r = max(0.085, min(0.135, 0.34 * dr))
 
-    if name == "trefoil":
-        pts = _torus_knot_curves_3d(2, -3 if mirror else 3, R=1.15, r=0.48, n_samp=168)[0]
-        return pts, 0.145
-
-    if name == "figure_eight":
-        n = 180
-        pts = [
-            (
-                (2.0 + math.cos(2.0 * t)) * math.cos(3.0 * t) * 0.56,
-                (2.0 + math.cos(2.0 * t)) * math.sin(3.0 * t) * 0.56,
-                z_mul * math.sin(4.0 * t) * 0.48,
-            )
-            for t in [2.0 * math.pi * k / n for k in range(n)]
+    if m == 0:
+        n_s = 128
+        curves = [
+            [(slot_radii[s] * math.cos(2.0 * math.pi * k / n_s), slot_radii[s] * math.sin(2.0 * math.pi * k / n_s), 0.0) for k in range(n_s)]
+            for s in range(n_str)
         ]
-        return pts, 0.135
+        return curves, tube_r
 
-    if name == "cinquefoil":
-        pts = _torus_knot_curves_3d(2, -5 if mirror else 5, R=1.18, r=0.46, n_samp=188)[0]
-        return pts, 0.13
+    pts_per_sector = max(14, min(28, 180 // max(1, m)))
+    d_theta = 2.0 * math.pi / m
+    sector_tracks: List[Dict[int, Tuple[int, List[Vec3]]]] = []
 
-    if name == "three_twist":
-        # Verified exact 5_2 (c=5, w=+5, alt=True, |det|=7)
-        ctrl = [
-            (-1.10,  0.24,  0.14),
-            (-0.66,  0.54,  0.42),
-            (-0.33,  0.82,  0.00),
-            ( 0.00,  0.54, -0.42),
-            ( 0.33,  0.26,  0.00),
-            ( 0.66,  0.54,  0.42),
-            ( 1.12,  0.82,  0.14),
-            ( 1.56,  0.05,  0.00),
-            ( 1.14, -0.92, -0.22),
-            ( 0.00, -0.90, -0.42),
-            (-0.46, -0.62,  0.00),
-            ( 0.00, -0.34,  0.42),
-            ( 0.88, -0.14,  0.24),
-            ( 1.12,  0.24, -0.14),
-            ( 0.66,  0.54, -0.42),
-            ( 0.33,  0.82,  0.00),
-            ( 0.00,  0.54,  0.42),
-            (-0.33,  0.26,  0.00),
-            (-0.66,  0.54, -0.42),
-            (-1.12,  0.82, -0.14),
-            (-1.56,  0.05,  0.00),
-            (-1.14, -0.92,  0.22),
-            ( 0.00, -0.90,  0.42),
-            ( 0.46, -0.62,  0.00),
-            ( 0.00, -0.34, -0.42),
-            (-0.88, -0.14, -0.24),
-        ]
-        if mirror:
-            ctrl = [(x, y, -z) for (x, y, z) in ctrl]
-        return _eval_catmull_rom_closed(ctrl, 200), 0.12
+    for k, (gen, sgn) in enumerate(word):
+        i0 = gen - 1
+        i1 = gen
+        th0 = k * d_theta
+        tracks_k: Dict[int, Tuple[int, List[Vec3]]] = {}
+        for s in range(n_str):
+            if s == i0:
+                dst = i1
+                r_a, r_b = slot_radii[i0], slot_radii[i1]
+                z_s = z_mul * float(sgn) * z_amp
+            elif s == i1:
+                dst = i0
+                r_a, r_b = slot_radii[i1], slot_radii[i0]
+                z_s = -z_mul * float(sgn) * z_amp
+            else:
+                dst = s
+                r_a = r_b = slot_radii[s]
+                z_s = 0.0
+            seg: List[Vec3] = []
+            for j in range(pts_per_sector):
+                u = j / pts_per_sector
+                th = th0 + u * d_theta
+                f = _smoothstep5(u)
+                rad = r_a + (r_b - r_a) * f
+                su = math.sin(math.pi * u)
+                zv = z_s * su * su
+                seg.append((rad * math.cos(th), rad * math.sin(th), zv))
+            tracks_k[s] = (dst, seg)
+        sector_tracks.append(tracks_k)
 
-    if name == "stevedore":
-        # Verified exact 6_1 (c=6, w=+2, alt=True, |det|=9)
-        ctrl = [
-            (-1.24,  0.24,  0.14),
-            (-0.90,  0.54,  0.42),
-            (-0.60,  0.82,  0.00),
-            (-0.30,  0.54, -0.42),
-            ( 0.00,  0.26,  0.00),
-            ( 0.30,  0.54,  0.42),
-            ( 0.60,  0.82,  0.00),
-            ( 0.90,  0.54, -0.42),
-            ( 1.24,  0.24, -0.14),
-            ( 0.92, -0.12,  0.26),
-            ( 0.00, -0.34,  0.42),
-            (-0.46, -0.62,  0.00),
-            ( 0.00, -0.90, -0.42),
-            ( 1.18, -0.92, -0.22),
-            ( 1.66,  0.05,  0.00),
-            ( 1.24,  0.82,  0.14),
-            ( 0.90,  0.54,  0.42),
-            ( 0.60,  0.26,  0.00),
-            ( 0.30,  0.54, -0.42),
-            ( 0.00,  0.82,  0.00),
-            (-0.30,  0.54,  0.42),
-            (-0.60,  0.26,  0.00),
-            (-0.90,  0.54, -0.42),
-            (-1.24,  0.82, -0.14),
-            (-1.66,  0.05,  0.00),
-            (-1.18, -0.92,  0.22),
-            ( 0.00, -0.90,  0.42),
-            ( 0.46, -0.62,  0.00),
-            ( 0.00, -0.34, -0.42),
-            (-0.92, -0.12, -0.26),
-        ]
-        if mirror:
-            ctrl = [(x, y, -z) for (x, y, z) in ctrl]
-        return _eval_catmull_rom_closed(ctrl, 212), 0.115
+    visited_starts: set[int] = set()
+    components: List[List[Vec3]] = []
+    for start_slot in range(n_str):
+        if start_slot in visited_starts:
+            continue
+        comp_pts: List[Vec3] = []
+        cur_slot = start_slot
+        while True:
+            visited_starts.add(cur_slot)
+            for k in range(m):
+                nxt_slot, seg = sector_tracks[k][cur_slot]
+                comp_pts.extend(seg)
+                cur_slot = nxt_slot
+            if cur_slot == start_slot:
+                break
+        components.append(comp_pts)
 
-    # Default fallback: trefoil
-    pts = _torus_knot_curves_3d(2, -3 if mirror else 3, R=1.15, r=0.48, n_samp=168)[0]
-    return pts, 0.14
+    relaxed = _relax_3d_link_curves(components, min_clearance=max(0.24, 2.4 * tube_r), iterations=10)
+    return relaxed, tube_r
 
 
-def _classic_link_curves_3d(name: str, mirror: bool = False) -> Tuple[List[List[Vec3]], float]:
-    """Return mathematically verified 3D centerlines & tube radius for classic multi-component links."""
-    z_mul = -1.0 if mirror else 1.0
-    n = 156
-
-    if name == "hopf":
-        # Verified 2_1^2 (c=2, |det|=2, lk=+1)
-        tilt = math.radians(32.0)
-        ct, st = math.cos(tilt), math.sin(tilt)
-        c1 = [(-0.56 + 1.04 * math.cos(t), 1.04 * math.sin(t) * ct, z_mul * 1.04 * math.sin(t) * st) for t in [2.0 * math.pi * k / n for k in range(n)]]
-        c2 = [( 0.56 + 1.04 * math.cos(t), 1.04 * math.sin(t) * ct, -z_mul * 1.04 * math.sin(t) * st) for t in [2.0 * math.pi * k / n for k in range(n)]]
-        return [c1, c2], 0.14
-
-    if name == "solomon":
-        # Verified 4_1^2: two perpendicular interlocking ellipses with exact 4 alternating crossings (lk=+2)
-        a, b = 1.44, 0.78
-        c1 = [(a * math.cos(t), b * math.sin(t), z_mul * 0.36 * math.sin(2.0 * t)) for t in [2.0 * math.pi * k / n for k in range(n)]]
-        c2 = [(b * math.cos(t), a * math.sin(t), -z_mul * 0.36 * math.sin(2.0 * t)) for t in [2.0 * math.pi * k / n for k in range(n)]]
-        return [c1, c2], 0.13
-
-    if name == "whitehead":
-        # Verified 5_1^2 (c=5, alt=True, |det|=8, lk=0, min_dz=0.45)
-        n_w = 180
-        c1: List[Vec3] = []
-        c2: List[Vec3] = []
-        for k in range(n_w):
-            t = 2.0 * math.pi * k / n_w
-            st, ct, s2 = math.sin(t), math.cos(t), math.sin(2.0 * t)
-            c1.append((1.62 * st, 0.96 * s2, z_mul * (0.42 * ct * math.exp(-7.0 * st * st) - 0.48 * st * s2)))
-            c2.append((1.04 * ct, 0.96 * st, z_mul * 0.42 * s2))
-        return [c1, c2], 0.115
-
-    if name == "borromean":
-        # Verified 6_2^3 (c=6, alt=True, |det|=16, all pairwise lk=0, min_dz=0.66)
-        d_b, r_b, a_b = 0.56, 1.04, 0.38
-        rings: List[List[Vec3]] = []
-        for idx in range(3):
-            th = 2.0 * math.pi * idx / 3.0 + math.pi / 6.0
-            cx, cy = d_b * math.cos(th), d_b * math.sin(th)
-            ring: List[Vec3] = []
-            for k in range(n):
-                t = 2.0 * math.pi * k / n
-                x = cx + r_b * math.cos(t + th)
-                y = cy + r_b * math.sin(t + th)
-                psi = math.atan2(y, x) - th
-                z = z_mul * a_b * math.sin(2.0 * psi)
-                ring.append((x, y, z))
-            rings.append(ring)
-        return rings, 0.13
-
-    # Unlink of k components
-    comps = 2
-    if name.startswith("unlink_"):
-        try:
-            comps = max(2, int(name.split("_")[1]))
-        except ValueError:
-            comps = 2
-    rings_u: List[List[Vec3]] = []
-    rad = 0.85
-    spacing = 2.05
-    for idx in range(comps):
-        ox = (idx - 0.5 * (comps - 1)) * spacing
-        rings_u.append([(ox + rad * math.cos(2.0 * math.pi * k / 112), rad * math.sin(2.0 * math.pi * k / 112), 0.0) for k in range(112)])
-    return rings_u, 0.13
+def _summand_curve_3d(sm: Dict[str, Any]) -> Tuple[List[Vec3], float]:
+    """Synthesize a single 1-component knot summand from general torus or braid parameters."""
+    fam = str(sm.get("family", ""))
+    mir = bool(sm.get("mirror", False))
+    if fam == "torus_knot" and sm.get("torus_pq"):
+        p, q = int(sm["torus_pq"][0]), int(sm["torus_pq"][1])
+        return _torus_knot_curves_3d(p, -q if mir else q, R=1.12, r=0.45, n_samp=164)[0], 0.13
+    if fam == "braid_closure" and sm.get("braid_word"):
+        strands = int(sm.get("braid_strands", 2))
+        word = [(int(g), int(s)) for g, s in sm["braid_word"]]
+        curves, rad = _braid_closure_curves_3d(strands, word, mirror=mir)
+        return curves[0], rad
+    return _torus_knot_curves_3d(2, -3 if mir else 3, R=1.12, r=0.45, n_samp=164)[0], 0.13
 
 
 def _build_composite_knot_3d(summands: Sequence[Dict[str, Any]]) -> Tuple[List[Vec3], float]:
-    """Construct a smooth connected sum K_1 # K_2 (e.g., Square 3_1#m(3_1) or Granny 3_1#3_1)."""
-    if len(summands) < 2:
-        s0 = summands[0] if summands else {"name": "trefoil", "mirror": False}
-        return _prime_knot_curve_3d(str(s0.get("name", "trefoil")), mirror=bool(s0.get("mirror", False)))
+    """Construct a general smooth 3D connected sum K_1 # K_2 # ... of arbitrary 1-component knots."""
+    if not summands:
+        return _torus_knot_curves_3d(2, 3, R=1.15, r=0.46, n_samp=168)[0], 0.13
+    if len(summands) == 1:
+        return _summand_curve_3d(summands[0])
 
-    # Special super-clean analytic bridge for trefoil summands (Square & Granny knots!)
-    if len(summands) == 2 and summands[0].get("name") == "trefoil" and summands[1].get("name") == "trefoil":
-        def open_trefoil(side: int, mir: bool) -> List[Vec3]:
-            R, r = 0.90, 0.36
-            n_arc = 104
-            gap = 0.16
-            z_sign = 1.0 if mir else -1.0
-            out: List[Vec3] = []
-            for k in range(n_arc + 1):
-                t = gap + (2.0 * math.pi - 2.0 * gap) * k / n_arc
-                x = (R + r * math.cos(3.0 * t)) * math.cos(2.0 * t)
-                y = (R + r * math.cos(3.0 * t)) * math.sin(2.0 * t)
-                z = z_sign * r * math.sin(3.0 * t)
-                if side < 0:
-                    out.append((x - 1.48, y, z))
-                else:
-                    # Proper 180-deg y-rotation (-x, +y, -z) preserves chirality & mirrors silhouette cleanly!
-                    out.append((-x + 1.48, y, -z))
-            if side > 0:
-                out.reverse()
-            return out
+    n_sum = len(summands)
+    raw_curves: List[List[Vec3]] = []
+    for idx, sm in enumerate(summands):
+        c_pts, _ = _summand_curve_3d(sm)
+        ox = (idx - 0.5 * (n_sum - 1)) * 2.75
+        sc = 0.78
+        if idx % 2 == 1:
+            raw_curves.append([(-p[0] * sc + ox, p[1] * sc, -p[2] * sc) for p in c_pts])
+        else:
+            raw_curves.append([(p[0] * sc + ox, p[1] * sc, p[2] * sc) for p in c_pts])
 
-        left_arc = open_trefoil(-1, bool(summands[0].get("mirror", False)))
-        right_arc = open_trefoil(+1, bool(summands[1].get("mirror", False)))
+    def hermite_bridge(p0: Vec3, t0: Vec3, p1: Vec3, t1: Vec3, n_b: int = 16) -> List[Vec3]:
+        pts_b: List[Vec3] = []
+        for k in range(1, n_b):
+            s = k / n_b
+            s2, s3 = s * s, s * s * s
+            h00 = 2 * s3 - 3 * s2 + 1
+            h10 = s3 - 2 * s2 + s
+            h01 = -2 * s3 + 3 * s2
+            h11 = s3 - s2
+            pts_b.append((
+                h00 * p0[0] + h10 * t0[0] + h01 * p1[0] + h11 * t1[0],
+                h00 * p0[1] + h10 * t0[1] + h01 * p1[1] + h11 * t1[1],
+                h00 * p0[2] + h10 * t0[2] + h01 * p1[2] + h11 * t1[2],
+            ))
+        return pts_b
 
-        def hermite_bridge(p0: Vec3, t0: Vec3, p1: Vec3, t1: Vec3, n_b: int = 18) -> List[Vec3]:
-            pts: List[Vec3] = []
-            for k in range(1, n_b):
-                s = k / n_b
-                s2, s3 = s * s, s * s * s
-                h00 = 2 * s3 - 3 * s2 + 1
-                h10 = s3 - 2 * s2 + s
-                h01 = -2 * s3 + 3 * s2
-                h11 = s3 - s2
-                pts.append((
-                    h00 * p0[0] + h10 * t0[0] + h01 * p1[0] + h11 * t1[0],
-                    h00 * p0[1] + h10 * t0[1] + h01 * p1[1] + h11 * t1[1],
-                    h00 * p0[2] + h10 * t0[2] + h01 * p1[2] + h11 * t1[2],
-                ))
-            return pts
+    acc = raw_curves[0]
+    for nxt in raw_curves[1:]:
+        i1 = max(range(len(acc)), key=lambda i: acc[i][0])
+        i2 = min(range(len(nxt)), key=lambda i: nxt[i][0])
+        cut = max(3, len(acc) // 36)
+        cut2 = max(3, len(nxt) // 36)
+        arc1 = [acc[(i1 + cut + k) % len(acc)] for k in range(len(acc) - 2 * cut)]
+        arc2 = [nxt[(i2 + cut2 + k) % len(nxt)] for k in range(len(nxt) - 2 * cut2)]
+        if (arc1[-1][1] - arc1[0][1]) * (arc2[0][1] - arc2[-1][1]) < 0.0:
+            arc2.reverse()
+        t1_end = v_scale(v_norm(v_sub(arc1[-1], arc1[-2])), 0.42)
+        t2_beg = v_scale(v_norm(v_sub(arc2[1], arc2[0])), 0.42)
+        t2_end = v_scale(v_norm(v_sub(arc2[-1], arc2[-2])), 0.42)
+        t1_beg = v_scale(v_norm(v_sub(arc1[1], arc1[0])), 0.42)
+        acc = arc1 + hermite_bridge(arc1[-1], t1_end, arc2[0], t2_beg) + arc2 + hermite_bridge(arc2[-1], t2_end, arc1[0], t1_beg)
 
-        t_l_end = v_scale(v_norm(v_sub(left_arc[-1], left_arc[-2])), 0.45)
-        t_r_beg = v_scale(v_norm(v_sub(right_arc[1], right_arc[0])), 0.45)
-        t_r_end = v_scale(v_norm(v_sub(right_arc[-1], right_arc[-2])), 0.45)
-        t_l_beg = v_scale(v_norm(v_sub(left_arc[1], left_arc[0])), 0.45)
-
-        b_bot = hermite_bridge(left_arc[-1], t_l_end, right_arc[0], t_r_beg)
-        b_top = hermite_bridge(right_arc[-1], t_r_end, left_arc[0], t_l_beg)
-        return left_arc + b_bot + right_arc + b_top, 0.122
-
-    # General 2-summand connected sum: open left summand at max-x, right summand at min-x
-    c1, _ = _prime_knot_curve_3d(str(summands[0].get("name", "trefoil")), mirror=bool(summands[0].get("mirror", False)))
-    c2, _ = _prime_knot_curve_3d(str(summands[1].get("name", "figure_eight")), mirror=bool(summands[1].get("mirror", False)))
-    # Scale down slightly and place side by side
-    c1 = [(p[0] * 0.78 - 1.48, p[1] * 0.78, p[2] * 0.78) for p in c1]
-    c2 = [(p[0] * 0.78 + 1.48, p[1] * 0.78, p[2] * 0.78) for p in c2]
-    i1 = max(range(len(c1)), key=lambda i: c1[i][0])
-    i2 = min(range(len(c2)), key=lambda i: c2[i][0])
-    cut = 3
-    arc1 = [c1[(i1 + cut + k) % len(c1)] for k in range(len(c1) - 2 * cut)]
-    arc2 = [c2[(i2 + cut + k) % len(c2)] for k in range(len(c2) - 2 * cut)]
-    # Align orientation so top-to-top and bottom-to-bottom bridges don't cross
-    if (arc1[-1][1] - arc1[0][1]) * (arc2[0][1] - arc2[-1][1]) < 0:
-        arc2.reverse()
-
-    def lin_bridge(p0: Vec3, p1: Vec3, n_b: int = 12) -> List[Vec3]:
-        return [v_lerp(p0, p1, k / n_b) for k in range(1, n_b)]
-
-    return arc1 + lin_bridge(arc1[-1], arc2[0]) + arc2 + lin_bridge(arc2[-1], arc1[0]), 0.12
+    relaxed = _relax_3d_link_curves([acc], min_clearance=0.25, iterations=8)[0]
+    return relaxed, 0.118
 
 
 def build_knot_link_centerlines(ent: IRKnotLink) -> Tuple[List[List[Vec3]], float]:
-    """Synthesize exact 3D space curves & optimal tube radius from a Zero-3D IRKnotLink."""
-    if ent.family == "prime_knot":
-        pts, rad = _prime_knot_curve_3d(ent.name, mirror=ent.mirror)
-        return [pts], rad
-
+    """Synthesize general 3D space curves & optimal tube radius from a Zero-3D IRKnotLink."""
     if ent.family in {"torus_knot", "torus_link"} and ent.torus_pq is not None:
         p, q = ent.torus_pq
         n_s = 160 + 24 * (abs(p) + abs(q))
         rad = 0.14 if max(abs(p), abs(q)) <= 3 else (0.125 if max(abs(p), abs(q)) <= 5 else 0.10)
         return _torus_knot_curves_3d(p, q, R=1.18, r=0.46, n_samp=n_s), rad
 
-    if ent.family == "classic_link":
-        return _classic_link_curves_3d(ent.name, mirror=ent.mirror)
+    if ent.family == "braid_closure":
+        word = [(bc.generator, bc.sign) for bc in ent.braid_word]
+        return _braid_closure_curves_3d(ent.braid_strands or 2, word, mirror=ent.mirror)
 
     if ent.family == "composite_knot":
         pts, rad = _build_composite_knot_3d(ent.summands)
         return [pts], rad
 
-    if ent.family == "split_link" and ent.summands:
-        all_curves: List[List[Vec3]] = []
-        n_s = len(ent.summands)
-        for idx, sm in enumerate(ent.summands):
-            c_pts, _ = _prime_knot_curve_3d(str(sm.get("name", "trefoil")), mirror=bool(sm.get("mirror", False)))
-            ox = (idx - 0.5 * (n_s - 1)) * 2.55
-            all_curves.append([(p[0] * 0.72 + ox, p[1] * 0.72, p[2] * 0.72) for p in c_pts])
-        return all_curves, 0.12
-
-    if ent.family == "braid_closure":
-        rec_k = ent.invariants.get("recognized_knot")
-        rec_l = ent.invariants.get("recognized_link")
-        if rec_k:
-            pts, rad = _prime_knot_curve_3d(str(rec_k), mirror=ent.mirror)
-            return [pts], rad
-        if rec_l:
-            return _classic_link_curves_3d(str(rec_l), mirror=ent.mirror)
-        # Fallback: realize arbitrary braid closure on a smooth torus cylinder
-        return _torus_knot_curves_3d(ent.braid_strands or 2, max(1, len(ent.braid_word)), n_samp=180), 0.12
-
-    pts, rad = _prime_knot_curve_3d("trefoil", mirror=ent.mirror)
-    return [pts], rad
-
-
-def build_closed_tube_mesh(
-    entity_id: str,
-    centerline: Sequence[Vec3],
-    radius: float,
-    *,
-    all_centerlines: Optional[Sequence[Sequence[Vec3]]] = None,
-    comp_index: int = 0,
-    n_radial: int = 16,
-    role: str = "primary",
-    tags: Optional[List[str]] = None,
-    label_latex: Optional[str] = None,
-) -> SurfaceMesh:
-    """Sweep a watertight, twist-free closed Bishop-frame tube with crossing-proximity AO."""
-    pts = list(centerline)
-    n = len(pts)
-    if n < 6:
-        return SurfaceMesh(entity_id=entity_id, verts=[], normals=[], tris=[], ao=[], role=role, tags=list(tags or []))
-
-    # 1. Unit tangents along closed loop
-    tangents: List[Vec3] = []
-    for i in range(n):
-        t_vec = v_norm(v_sub(pts[(i + 1) % n], pts[(i - 1) % n]))
-        tangents.append(t_vec)
-
-    # 2. Initial orthonormal vector U_0 perpendicular to T_0
-    t0 = tangents[0]
-    ref = (0.0, 0.0, 1.0) if abs(t0[2]) < 0.9 else (1.0, 0.0, 0.0)
-    u_cur = v_norm(v_cross(t0, ref))
-    u_frames: List[Vec3] = [u_cur]
-
-    # Parallel transport frame around the loop
-    for i in range(1, n + 1):
-        ta = tangents[(i - 1) % n]
-        tb = tangents[i % n]
-        axis = v_cross(ta, tb)
-        al = v_len(axis)
-        if al > 1e-8:
-            ax = (axis[0] / al, axis[1] / al, axis[2] / al)
-            cos_a = max(-1.0, min(1.0, v_dot(ta, tb)))
-            ang = math.acos(cos_a)
-            ca, sa = math.cos(ang), math.sin(ang)
-            # Rodrigues rotation of u_cur around ax by ang
-            kdu = v_dot(ax, u_cur)
-            kxu = v_cross(ax, u_cur)
-            u_cur = v_norm((
-                u_cur[0] * ca + kxu[0] * sa + ax[0] * kdu * (1.0 - ca),
-                u_cur[1] * ca + kxu[1] * sa + ax[1] * kdu * (1.0 - ca),
-                u_cur[2] * ca + kxu[2] * sa + ax[2] * kdu * (1.0 - ca),
-            ))
-        # Re-orthogonalize against tb
-        u_cur = v_norm(v_sub(u_cur, v_scale(tb, v_dot(u_cur, tb))))
-        u_frames.append(u_cur)
-
-    # Distribute holonomy twist evenly so frame N matches frame 0 seamlessly
-    v0 = v_cross(t0, u_frames[0])
-    hol = math.atan2(v_dot(u_frames[n], v0), v_dot(u_frames[n], u_frames[0]))
-
-    # 3. Precompute nearby non-adjacent strand centers for realistic crossing contact AO
-    other_sources: List[Tuple[int, Sequence[Vec3]]] = []
-    if all_centerlines is not None:
-        for ci, cseq in enumerate(all_centerlines):
-            other_sources.append((ci, cseq))
-    else:
-        other_sources.append((comp_index, pts))
-
-    ao_cutoff = radius * 6.2
-    ao_cutoff2 = ao_cutoff * ao_cutoff
-    near_occ: List[List[Tuple[Vec3, float]]] = [[] for _ in range(n)]
-    skip_gap = max(8, n // 10)
-    for i in range(n):
-        pi = pts[i]
-        hits: List[Tuple[float, Vec3]] = []
-        for ci, cseq in other_sources:
-            nc = len(cseq)
-            for j in range(0, nc, 2):
-                if ci == comp_index:
-                    gap = abs(i - j)
-                    if gap < skip_gap or (nc - gap) < skip_gap:
-                        continue
-                pj = cseq[j]
-                dx, dy, dz = pj[0] - pi[0], pj[1] - pi[1], pj[2] - pi[2]
-                d2 = dx * dx + dy * dy + dz * dz
-                if 1e-6 < d2 < ao_cutoff2:
-                    hits.append((d2, (dx, dy, dz)))
-        if hits:
-            hits.sort(key=lambda item: item[0])
-            best_d2, best_v = hits[0]
-            bd = math.sqrt(best_d2)
-            strength = max(0.0, min(1.0, (ao_cutoff - bd) / (ao_cutoff - 1.6 * radius)))
-            near_occ[i].append(((best_v[0] / bd, best_v[1] / bd, best_v[2] / bd), strength * 0.85))
-
-    # 4. Generate tube vertices, normals, AO, and outward-oriented triangles
-    verts: List[Vec3] = []
-    normals: List[Vec3] = []
-    ao: List[float] = []
-    for i in range(n):
-        t_i = tangents[i]
-        u_raw = u_frames[i]
-        v_raw = v_cross(t_i, u_raw)
-        twist = -hol * (i / n)
-        ct, st = math.cos(twist), math.sin(twist)
-        u_i = (u_raw[0] * ct + v_raw[0] * st, u_raw[1] * ct + v_raw[1] * st, u_raw[2] * ct + v_raw[2] * st)
-        v_i = (-u_raw[0] * st + v_raw[0] * ct, -u_raw[1] * st + v_raw[1] * ct, -u_raw[2] * st + v_raw[2] * ct)
-        pi = pts[i]
-        occ_i = near_occ[i]
-        for j in range(n_radial):
-            ang = 2.0 * math.pi * j / n_radial
-            ca, sa = math.cos(ang), math.sin(ang)
-            nrm = (ca * u_i[0] + sa * v_i[0], ca * u_i[1] + sa * v_i[1], ca * u_i[2] + sa * v_i[2])
-            verts.append((pi[0] + radius * nrm[0], pi[1] + radius * nrm[1], pi[2] + radius * nrm[2]))
-            normals.append(nrm)
-            # Subtle underside grounding + directional crossing contact shadow
-            ao_v = 0.08 + max(0.0, -nrm[2]) * 0.14
-            for odir, ostr in occ_i:
-                facing = max(0.0, v_dot(nrm, odir))
-                ao_v = max(ao_v, ostr * (0.28 + 0.72 * facing))
-            ao.append(min(1.0, ao_v))
-
-    tris: List[Tuple[int, int, int]] = []
-    for i in range(n):
-        inext = (i + 1) % n
-        row0 = i * n_radial
-        row1 = inext * n_radial
-        for j in range(n_radial):
-            jnext = (j + 1) % n_radial
-            a = row0 + j
-            b = row1 + j
-            c = row1 + jnext
-            d = row0 + jnext
-            # Outward-facing CCW winding: (b - a) x (d - a) = t x (t x n) = -n,
-            # so (a, c, b) and (a, d, c) orient face normals strictly outward (+n).
-            tris.append((a, c, b))
-            tris.append((a, d, c))
-
-    return SurfaceMesh(
-        entity_id=entity_id,
-        verts=verts,
-        normals=normals,
-        tris=tris,
-        ao=ao,
-        role=role,
-        tags=list(tags or []),
-        label_latex=label_latex,
-        two_sided=False,
-    )
-
+    return _torus_knot_curves_3d(2, 3, R=1.15, r=0.46, n_samp=168), 0.135
 
 def _extract_planar_diagram_from_3d(
     entity_id: str,
@@ -4553,6 +2629,10 @@ def _extract_planar_diagram_from_3d(
 # 5. 2D Realizations: Planar Link Diagrams & Fundamental Polygons
 # ============================================================================
 
+# ============================================================================
+# 5. 2D Realizations: General Planar Projections & Fundamental Polygons
+# ============================================================================
+
 
 def build_planar_diagram_2d(
     pd: IRPlanarDiagram,
@@ -4560,174 +2640,29 @@ def build_planar_diagram_2d(
     tags: Optional[List[str]] = None,
     label_latex: Optional[str] = None,
 ) -> PlanarDiagram2D:
-    """Synthesize smooth alternating 2D Bézier link/knot diagrams from IRPlanarDiagram."""
+    """Project any general 3D knot/link/braid onto xy and extract exact over/under crossings."""
     spec = pd.diagram_spec
-    if spec:
-        fam = str(spec.get("family", ""))
-        mir = bool(spec.get("mirror", False))
-        has_kink = bool(spec.get("has_kink", False)) and not pd.minimized
-        if fam == "prime_knot":
-            pts, _ = _prime_knot_curve_3d(str(spec.get("name", "trefoil")), mirror=mir)
-            return _extract_planar_diagram_from_3d(
-                pd.id, [pts], role=role, tags=tags, label_latex=label_latex,
-                crossing_number_override=pd.crossing_number, add_r1_kink=has_kink,
-            )
-        if fam in {"torus_knot", "torus_link"} and spec.get("torus_pq"):
-            p, q = int(spec["torus_pq"][0]), int(spec["torus_pq"][1])
-            curves = _torus_knot_curves_3d(p, q, R=1.18, r=0.46, n_samp=196)
-            return _extract_planar_diagram_from_3d(
-                pd.id, curves, role=role, tags=tags, label_latex=label_latex,
-                crossing_number_override=pd.crossing_number, add_r1_kink=has_kink,
-            )
-        if fam == "classic_link":
-            curves, _ = _classic_link_curves_3d(str(spec.get("name", "hopf")), mirror=mir)
-            return _extract_planar_diagram_from_3d(
-                pd.id, curves, role=role, tags=tags, label_latex=label_latex,
-                crossing_number_override=pd.crossing_number,
-            )
-        if fam == "composite_knot":
-            pts, _ = _build_composite_knot_3d(spec.get("summands", []))
-            return _extract_planar_diagram_from_3d(
-                pd.id, [pts], role=role, tags=tags, label_latex=label_latex,
-                crossing_number_override=pd.crossing_number,
-            )
-        if fam == "split_link" and spec.get("summands"):
-            curves_s: List[List[Vec3]] = []
-            sms = spec["summands"]
-            for idx, sm in enumerate(sms):
-                cp, _ = _prime_knot_curve_3d(str(sm.get("name", "trefoil")), mirror=bool(sm.get("mirror", False)))
-                ox = (idx - 0.5 * (len(sms) - 1)) * 2.55
-                curves_s.append([(pt[0] * 0.72 + ox, pt[1] * 0.72, pt[2] * 0.72) for pt in cp])
-            return _extract_planar_diagram_from_3d(
-                pd.id, curves_s, role=role, tags=tags, label_latex=label_latex,
-                crossing_number_override=pd.crossing_number,
-            )
+    fam = str(spec.get("family", ""))
+    mir = bool(spec.get("mirror", False))
 
-    c_num = pd.crossing_number
-    strands: List[List[Vec2]] = []
-    crossings: List[PlanarCrossing2D] = []
-    strand_components: Optional[List[int]] = None
-    component_labels: List[Tuple[Vec2, str, int]] = []
+    if fam in {"torus_knot", "torus_link"} and spec.get("torus_pq"):
+        p, q = int(spec["torus_pq"][0]), int(spec["torus_pq"][1])
+        curves = _torus_knot_curves_3d(p, q, R=1.18, r=0.46, n_samp=196)
+        return _extract_planar_diagram_from_3d(pd.id, curves, role=role, tags=tags, label_latex=label_latex, crossing_number_override=pd.crossing_number)
 
-    if c_num == 4:
-        # Canonical Solomon's link 4_1^2: two interlocking smooth ovals (C_ext=comp_1, C_in=comp_2)
-        a, b = 1.42, 0.76
-        n_s = 128
-        s1 = [(a * math.cos(2.0 * math.pi * k / n_s), b * math.sin(2.0 * math.pi * k / n_s)) for k in range(n_s)]
-        s2 = [(b * math.cos(2.0 * math.pi * k / n_s), a * math.sin(2.0 * math.pi * k / n_s)) for k in range(n_s)]
-        strands = [s1, s2]
-        strand_components = [0, 1]
-        component_labels = [
-            ((a + 0.16, 0.34), r"$C_{\text{ext}}$", 0),
-            ((0.40, a + 0.04), r"$C_{\text{in}}$", 1),
-        ]
-        # Exact intersection coordinates (sx * c, sy * c) with curved over-arcs & exact component IDs
-        c_val = (a * b) / math.hypot(a, b)
-        for sx, sy, s1_over in ((1, 1, True), (-1, 1, False), (-1, -1, True), (1, -1, False)):
-            px, py = sx * c_val, sy * c_val
-            # Tangent to ellipse 1: (-a*sin t, b*cos t) ~ (-a^2 * py, b^2 * px)
-            t1x, t1y = -a * a * py, b * b * px
-            l1 = math.hypot(t1x, t1y)
-            d1 = (t1x / l1, t1y / l1)
-            # Tangent to ellipse 2: (-b^2 * py, a^2 * px)
-            t2x, t2y = -b * b * py, a * a * px
-            l2 = math.hypot(t2x, t2y)
-            d2 = (t2x / l2, t2y / l2)
-            # Smooth curved over-arc sampled directly on the over-passing ellipse
-            if s1_over:
-                theta0 = math.atan2(py / b, px / a)
-                over_arc = [
-                    (a * math.cos(theta0 + dt), b * math.sin(theta0 + dt))
-                    for dt in (-0.18, -0.12, -0.06, 0.0, 0.06, 0.12, 0.18)
-                ]
-            else:
-                theta0 = math.atan2(py / a, px / b)
-                over_arc = [
-                    (b * math.cos(theta0 + dt), a * math.sin(theta0 + dt))
-                    for dt in (-0.18, -0.12, -0.06, 0.0, 0.06, 0.12, 0.18)
-                ]
-            crossings.append(
-                PlanarCrossing2D(
-                    pos=(px, py),
-                    over_dir=d1 if s1_over else d2,
-                    under_dir=d2 if s1_over else d1,
-                    over_arc=over_arc,
-                    over_component=0 if s1_over else 1,
-                )
-            )
-    elif c_num == 5:
-        # Unminimized Solomon's link with an explicit Reidemeister-I framing kink
-        base = build_planar_diagram_2d(
-            IRPlanarDiagram(pd.id, pd.source_graph, True, 4, pd.vertices, pd.crossings[:4], pd.faces),
-            role, tags, label_latex,
-        )
-        strands = base.strands
-        crossings = base.crossings
-        # Add a visible smooth loop kink on the right end
-        kink = [(1.42 + 0.32 * math.cos(t), 0.24 * math.sin(2.0 * t)) for t in [2.0 * math.pi * k / 64 for k in range(64)]]
-        strands.append(kink)
-        crossings.append(PlanarCrossing2D(pos=(1.42, 0.0), over_dir=(0.7, 0.7), under_dir=(0.7, -0.7)))
-    elif c_num == 2:
-        # Hopf link
-        n_s = 100
-        strands = [
-            [(-0.45 + 0.85 * math.cos(2.0 * math.pi * k / n_s), 0.85 * math.sin(2.0 * math.pi * k / n_s)) for k in range(n_s)],
-            [(0.45 + 0.85 * math.cos(2.0 * math.pi * k / n_s), 0.85 * math.sin(2.0 * math.pi * k / n_s)) for k in range(n_s)],
-        ]
-        y_c = math.sqrt(0.85 * 0.85 - 0.45 * 0.45)
-        crossings = [
-            PlanarCrossing2D((0.0, y_c), (0.85, -0.52), (0.85, 0.52)),
-            PlanarCrossing2D((0.0, -y_c), (0.85, 0.52), (0.85, -0.52)),
-        ]
-    elif c_num == 3:
-        # Trefoil knot 3_1
-        n_s = 160
-        pts = [
-            (
-                (math.sin(t) + 2.0 * math.sin(2.0 * t)) * 0.48,
-                (math.cos(t) - 2.0 * math.cos(2.0 * t)) * 0.48,
-            )
-            for t in [2.0 * math.pi * k / n_s for k in range(n_s)]
-        ]
-        strands = [pts]
-        for k in range(3):
-            ang = math.pi / 2.0 + 2.0 * math.pi * k / 3.0
-            crossings.append(
-                PlanarCrossing2D(
-                    (0.54 * math.cos(ang), 0.54 * math.sin(ang)),
-                    (-math.sin(ang + 0.4), math.cos(ang + 0.4)),
-                    (-math.sin(ang - 0.4), math.cos(ang - 0.4)),
-                )
-            )
-    else:
-        # Generic clean closed circle (0 crossings) or alternating rose curve
-        n_s = 128
-        if c_num <= 0:
-            strands = [[(1.15 * math.cos(2.0 * math.pi * k / n_s), 1.15 * math.sin(2.0 * math.pi * k / n_s)) for k in range(n_s)]]
-        else:
-            p = max(2, c_num // 2)
-            strands = [
-                [
-                    (
-                        (1.0 + 0.38 * math.cos(p * t)) * math.cos(t),
-                        (1.0 + 0.38 * math.cos(p * t)) * math.sin(t),
-                    )
-                    for t in [2.0 * math.pi * k / n_s for k in range(n_s)]
-                ]
-            ]
+    if fam == "braid_closure" and spec.get("braid_word"):
+        strands = int(spec.get("braid_strands", 2))
+        word = [(int(g), int(s)) for g, s in spec["braid_word"]]
+        curves, _ = _braid_closure_curves_3d(strands, word, mirror=mir)
+        return _extract_planar_diagram_from_3d(pd.id, curves, role=role, tags=tags, label_latex=label_latex)
 
-    return PlanarDiagram2D(
-        entity_id=pd.id,
-        strands=strands,
-        crossings=crossings,
-        role=role,
-        tags=list(tags or []),
-        label_latex=label_latex,
-        crossing_number=c_num,
-        strand_components=strand_components,
-        component_labels=component_labels,
-    )
+    if fam == "composite_knot" and spec.get("summands"):
+        pts, _ = _build_composite_knot_3d(spec["summands"])
+        return _extract_planar_diagram_from_3d(pd.id, [pts], role=role, tags=tags, label_latex=label_latex)
 
+    n_s = 128
+    strands = [[(1.15 * math.cos(2.0 * math.pi * k / n_s), 1.15 * math.sin(2.0 * math.pi * k / n_s)) for k in range(n_s)]]
+    return PlanarDiagram2D(entity_id=pd.id, strands=strands, crossings=[], role=role, tags=list(tags or []), label_latex=label_latex, crossing_number=0)
 
 def build_fundamental_polygon_2d(
     surf: IRSurface,
@@ -4804,6 +2739,9 @@ def build_fundamental_polygon_2d(
 
 # ============================================================================
 # 6. Panel Scene Orchestrator (TIR IRPanel -> PanelScene)
+
+# ============================================================================
+# 6. Panel Scene Orchestrator & Geometry-Driven Auto-Camera Optimizer
 # ============================================================================
 
 
@@ -4814,8 +2752,6 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
         return PanelScene(mode="3d")
 
     entities = ir.entities
-
-    # Detect dedicated 2D modes: pure Braid / BraidClosure-Diagram, PlanarDiagram, or FundamentalPolygon
     kinds = [entities[it.entity].kind for it in items if it.entity in entities]
 
     def _is_braid_like_item(it: IRPanelItem) -> bool:
@@ -4858,181 +2794,34 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
                         label_latex=it.label_latex,
                         writhe=sum(s for _, s in w_list),
                         closure_components=int(sp.get("components", 1)),
-                        rolfsen=sp.get("rolfsen"),
                     )
                 )
         return PanelScene(mode="braid", braids=braids, focus_ids=list(panel.focus_entities))
 
     if all(k == "PlanarDiagram" for k in kinds):
         pds = [
-            build_planar_diagram_2d(
-                entities[it.entity], role=it.role, tags=it.tags, label_latex=it.label_latex
-            )
+            build_planar_diagram_2d(entities[it.entity], role=it.role, tags=it.tags, label_latex=it.label_latex)
             for it in items
         ]
         return PanelScene(mode="planar_diagram", planar_diagrams=pds, focus_ids=list(panel.focus_entities))
 
     if all(
-        entities[it.entity].kind == "Surface"
-        and entities[it.entity].repr_format == "SignHalfEdgeMesh"
+        entities[it.entity].kind == "Surface" and entities[it.entity].repr_format == "SignHalfEdgeMesh"
         for it in items
         if it.entity in entities
     ):
         polys = [
-            build_fundamental_polygon_2d(
-                entities[it.entity], role=it.role, tags=it.tags, label_latex=it.label_latex
-            )
+            build_fundamental_polygon_2d(entities[it.entity], role=it.role, tags=it.tags, label_latex=it.label_latex)
             for it in items
         ]
         return PanelScene(mode="fundamental_polygon", polygons=polys, focus_ids=list(panel.focus_entities))
 
-    # --- 3D Scene Realization ------------------------------------------------
     scene = PanelScene(mode="3d", focus_ids=list(panel.focus_entities))
 
-    # Cache synthesized host surfaces & frames so coupled curves/disks/spines share exact geometry
     surface_meshes: Dict[str, SurfaceMesh] = {}
     genus_fields: Dict[str, GenusSurfaceField] = {}
-    sym_genus_fields: Dict[str, SymmetricGenusSurfaceField] = {}
-    sphere_frames: Dict[str, SphereFrame3D] = {}
-    multi_sphere_frames: Dict[str, List[Tuple[str, SphereFrame3D]]] = {}
-    torus_frames: Dict[str, TorusFrame3D] = {}
-    frame_mesh_owner: Dict[str, str] = {}
+    handle_graph_fields: Dict[str, HandleGraphField] = {}
     tri_cache: Dict[str, Tuple[List[Tuple[Vec3, Vec3]], List[Tuple[List[Vec3], List[Vec3]]], FacePatch3D]] = {}
-
-    # Pre-scan panel for coupled link-complement deformation retracts so obstacle links & retracts share exact 3D frames
-    coupled_link_geometry: Dict[str, Tuple[List[List[Vec3]], float]] = {}
-    retract_geometry_cache: Dict[str, Tuple[List[SurfaceMesh], List[Curve3D], List[Point3D], List[List[Vec3]], float]] = {}
-    for it_scan in panel.items:
-        e_scan = entities.get(it_scan.entity)
-        if isinstance(e_scan, IRCWComplex) and e_scan.cw_kind == "deformation_retract":
-            rk = e_scan.params.get("retract_kind")
-            obs_id = e_scan.params.get("obstacle_id")
-            if rk == "unlink_complement":
-                k_comp = int(e_scan.params.get("components", 2))
-                res = build_unlink_complement_retract_geometry(
-                    e_scan.id,
-                    k_comp,
-                    role=it_scan.role,
-                    tags=list(it_scan.tags),
-                    label_latex=it_scan.label_latex,
-                )
-                retract_geometry_cache[e_scan.id] = res
-                if obs_id:
-                    coupled_link_geometry[str(obs_id)] = (res[3], res[4])
-            elif rk == "hopf_complement":
-                res = build_hopf_complement_retract_geometry(
-                    e_scan.id,
-                    role=it_scan.role,
-                    tags=list(it_scan.tags),
-                    label_latex=it_scan.label_latex,
-                )
-                retract_geometry_cache[e_scan.id] = res
-                if obs_id:
-                    coupled_link_geometry[str(obs_id)] = (res[3], res[4])
-
-    # Detect which entities are referenced as containers by any realization in the IR
-    container_ids_used: set[str] = set()
-    for e_any in entities.values():
-        if isinstance(e_any, IRRealization) and e_any.container:
-            container_ids_used.add(e_any.container)
-        elif isinstance(e_any, IRComplement3D) and e_any.container:
-            container_ids_used.add(e_any.container)
-
-    def _root_container(eid: str) -> str:
-        cur = eid
-        seen: set[str] = set()
-        while cur not in seen:
-            seen.add(cur)
-            e = entities.get(cur)
-            if isinstance(e, IRRealization) and e.container:
-                cur = e.container
-            else:
-                break
-        return cur
-
-    def _ensure_sphere_frame(eid: str) -> SphereFrame3D:
-        if eid in sphere_frames:
-            return sphere_frames[eid]
-        ent = entities.get(eid)
-        if isinstance(ent, IRRealization) and ent.spatial_relation == "boundary_of" and ent.container:
-            sf = _ensure_sphere_frame(ent.container)
-            sphere_frames[eid] = sf
-            return sf
-        is_ball_or_container = (
-            eid in container_ids_used
-            or (isinstance(ent, IRManifold3D) and ent.topology == "ball3")
-            or (isinstance(ent, IRRealization) and ent.template_id.startswith("ball3"))
-        )
-        sf = SphereFrame3D(center=(0.0, 0.0, 0.0), radius=BALL3_R if is_ball_or_container else 1.2)
-        sphere_frames[eid] = sf
-        return sf
-
-    def _ensure_torus_frame(eid: str) -> TorusFrame3D:
-        if eid in torus_frames:
-            return torus_frames[eid]
-        ent = entities.get(eid)
-        if isinstance(ent, IRRealization) and ent.spatial_relation == "boundary_of" and ent.container:
-            tf = _ensure_torus_frame(ent.container)
-            torus_frames[eid] = tf
-            return tf
-        if isinstance(ent, IRRealization):
-            layout = str(ent.template_params.get("layout", "standard"))
-            if "heegaard" in ent.template_id:
-                layout = "heegaard"
-            elif "vertical" in ent.template_id:
-                layout = "vertical"
-            if ent.container is not None:
-                c_ent = entities.get(ent.container)
-                c_is_ball = (
-                    (isinstance(c_ent, IRManifold3D) and c_ent.topology == "ball3")
-                    or (isinstance(c_ent, IRRealization) and (c_ent.template_id.startswith("ball3") or c_ent.template_id.startswith("sphere")))
-                    or (isinstance(c_ent, IRSurface) and c_ent.invariants.genus_or_crosscaps == 0 and c_ent.invariants.boundary_count == 0)
-                )
-                if c_is_ball:
-                    sf = _ensure_sphere_frame(ent.container)
-                    r_s = sf.radius
-                    cx, cy, cz = sf.center
-                    if layout == "heegaard":
-                        tf = TorusFrame3D(center=(cx - 0.25 * r_s, cy, cz), R=0.475 * r_s, r=0.215 * r_s, axis="y")
-                    elif layout == "vertical":
-                        tf = TorusFrame3D(center=(cx, cy, cz), R=0.52 * r_s, r=0.20 * r_s, axis="y")
-                    else:
-                        tf = TorusFrame3D(center=(cx, cy, cz), R=0.52 * r_s, r=0.20 * r_s, axis="z")
-                    torus_frames[eid] = tf
-                    return tf
-            axis = "y" if layout in {"vertical", "heegaard"} else "z"
-            tf = TorusFrame3D(center=(0.0, 0.0, 0.0), R=TORUS_R, r=TORUS_r, axis=axis)
-            torus_frames[eid] = tf
-            return tf
-        tf = TorusFrame3D(center=(0.0, 0.0, 0.0), R=TORUS_R, r=TORUS_r, axis="z")
-        torus_frames[eid] = tf
-        return tf
-
-    def _is_sphere_like(eid: str) -> bool:
-        ent = entities.get(eid)
-        if isinstance(ent, IRManifold3D):
-            return ent.topology == "ball3"
-        if isinstance(ent, IRSurface):
-            return ent.invariants.orientable and ent.invariants.genus_or_crosscaps == 0 and ent.invariants.boundary_count == 0
-        if isinstance(ent, IRRealization):
-            if ent.template_id.startswith(("ball3", "sphere", "multi_sphere")):
-                return True
-            src = entities.get(ent.source_manifold)
-            return isinstance(src, IRSurface) and src.invariants.orientable and src.invariants.genus_or_crosscaps == 0 and src.invariants.boundary_count == 0
-        return False
-
-    def _is_torus_like(eid: str) -> bool:
-        ent = entities.get(eid)
-        if isinstance(ent, IRManifold3D):
-            return ent.topology == "solid_torus"
-        if isinstance(ent, IRSurface):
-            return ent.invariants.orientable and ent.invariants.genus_or_crosscaps == 1 and ent.invariants.boundary_count == 0
-        if isinstance(ent, IRRealization):
-            if ent.template_id.startswith(("solid_torus", "torus")):
-                return True
-            src = entities.get(ent.source_manifold)
-            return isinstance(src, IRSurface) and src.invariants.orientable and src.invariants.genus_or_crosscaps == 1 and src.invariants.boundary_count == 0
-        return False
 
     def ensure_surface_or_realization(
         eid: str, role: str, tags: List[str], label: Optional[str], add_to_scene: bool
@@ -5050,46 +2839,25 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
         ent = entities[eid]
         mesh: Optional[SurfaceMesh] = None
 
-        if isinstance(ent, IRManifold3D):
-            if ent.topology == "ball3":
-                sf = _ensure_sphere_frame(eid)
-                mesh = build_sphere_mesh_at(eid, center=sf.center, R=sf.radius, role=role, tags=tags, container_id=eid)
-            elif ent.topology == "solid_torus":
-                tf = _ensure_torus_frame(eid)
-                mesh = build_torus_mesh_from_frame(eid, tf, role=role, tags=tags, container_id=eid)
-
-        elif isinstance(ent, IRSurface):
+        if isinstance(ent, IRSurface):
             inv = ent.invariants
-            if ent.repr_format == "SymmetricCoveringSurface" and isinstance(ent.repr_data, dict):
-                n_arms = int(ent.repr_data.get("sheets", 5))
-                arm_h = int(ent.repr_data.get("arm_handles", 2))
-                sfld = SymmetricGenusSurfaceField(n_arms, arm_h)
-                mesh, sfld = build_symmetric_genus_surface_mesh(eid, sfld, role=role, tags=tags)
-                sym_genus_fields[eid] = sfld
+            if ent.repr_format == "HandleGraph" and isinstance(ent.repr_data, HandleGraphSpec):
+                mesh, hfld = build_handle_graph_surface_mesh(eid, ent.repr_data, role=role, tags=tags)
+                handle_graph_fields[eid] = hfld
             elif inv.orientable:
                 if inv.genus_or_crosscaps == 0 and inv.boundary_count == 0:
-                    if ent.components > 1:
-                        t_meshes, t_frames = build_tangent_spheres(eid, ent.components, "tangent_chain", role=role, tags=tags, label_latex=label)
-                        multi_sphere_frames[eid] = [(m.entity_id, fr) for m, fr in zip(t_meshes, t_frames)]
-                        if add_to_scene:
-                            scene.meshes.extend(t_meshes)
-                        surface_meshes[eid] = t_meshes[0]
-                        return t_meshes[0]
-                    sf = _ensure_sphere_frame(eid)
-                    mesh = build_sphere_mesh_at(eid, center=sf.center, R=sf.radius, role=role, tags=tags)
+                    mesh = build_sphere_mesh(eid, role=role, tags=tags)
                 elif inv.genus_or_crosscaps == 0 and inv.boundary_count == 1:
                     mesh = build_disk_mesh(eid, role=role, tags=tags)
                 elif inv.genus_or_crosscaps == 0 and inv.boundary_count == 2:
                     mesh = build_annulus_mesh(eid, role=role, tags=tags)
                 elif inv.genus_or_crosscaps == 1 and inv.boundary_count == 0:
-                    tf = _ensure_torus_frame(eid)
-                    mesh = build_torus_mesh_from_frame(eid, tf, role=role, tags=tags)
+                    mesh = build_torus_mesh(eid, role=role, tags=tags)
                 else:
                     fld = GenusSurfaceField(inv.genus_or_crosscaps, inv.boundary_count)
                     mesh, fld = build_genus_surface_mesh(eid, fld, role=role, tags=tags)
                     genus_fields[eid] = fld
             else:
-                # Non-orientable surfaces: Mobius band (k=1,b=1), RP^2 (k=1,b=0), Klein bottle (k>=2)
                 if inv.genus_or_crosscaps == 1 and inv.boundary_count == 1:
                     mesh = build_mobius_band_mesh(eid, role=role, tags=tags)
                 elif inv.genus_or_crosscaps == 1:
@@ -5099,25 +2867,10 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
 
         elif isinstance(ent, IRRealization):
             tpl = ent.template_id
-            root_c = _root_container(eid) if ent.container else None
-            if tpl.startswith("multi_sphere_"):
-                cnt = int(ent.template_params.get("components", 2))
-                lay = str(ent.template_params.get("layout", "tangent_chain"))
-                t_meshes, t_frames = build_tangent_spheres(eid, cnt, lay, role=role, tags=tags, label_latex=label)
-                multi_sphere_frames[eid] = [(m.entity_id, fr) for m, fr in zip(t_meshes, t_frames)]
-                if add_to_scene:
-                    scene.meshes.extend(t_meshes)
-                surface_meshes[eid] = t_meshes[0]
-                return t_meshes[0]
-            if tpl.startswith("ball3") or tpl.startswith("sphere"):
-                sf = _ensure_sphere_frame(eid)
-                mesh = build_sphere_mesh_at(eid, center=sf.center, R=sf.radius, role=role, tags=tags, container_id=root_c or eid)
-            elif tpl.startswith("solid_torus") or (tpl.startswith("torus") and (ent.container is not None or tpl != "torus_standard")):
-                tf = _ensure_torus_frame(eid)
-                mesh = build_torus_mesh_from_frame(eid, tf, role=role, tags=tags, container_id=root_c)
-            elif tpl == "torus_standard":
-                tf = _ensure_torus_frame(eid)
-                mesh = build_torus_mesh_from_frame(eid, tf, role=role, tags=tags, container_id=root_c)
+            if tpl == "torus_standard":
+                mesh = build_torus_mesh(eid, role=role, tags=tags)
+            elif tpl == "sphere_standard":
+                mesh = build_sphere_mesh(eid, role=role, tags=tags)
             elif tpl == "klein_figure8":
                 mesh = build_klein_figure8_mesh(eid, role=role, tags=tags)
             elif tpl == "klein_bottle_classic":
@@ -5145,11 +2898,9 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
                         mesh, fld = build_genus_surface_mesh(eid, fld, role=role, tags=tags)
                         genus_fields[eid] = fld
                     elif inv.orientable and inv.genus_or_crosscaps == 1:
-                        tf = _ensure_torus_frame(eid)
-                        mesh = build_torus_mesh_from_frame(eid, tf, role=role, tags=tags, container_id=root_c)
+                        mesh = build_torus_mesh(eid, role=role, tags=tags)
                     else:
-                        sf = _ensure_sphere_frame(eid)
-                        mesh = build_sphere_mesh_at(eid, center=sf.center, R=sf.radius, role=role, tags=tags, container_id=root_c)
+                        mesh = build_sphere_mesh(eid, role=role, tags=tags)
 
         if mesh is not None:
             mesh.label_latex = label
@@ -5158,203 +2909,134 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
             surface_meshes[eid] = mesh
             if add_to_scene:
                 scene.meshes.append(mesh)
-                frame_mesh_owner[eid] = mesh.entity_id
-                if isinstance(ent, IRRealization) and ent.spatial_relation == "boundary_of" and ent.container:
-                    frame_mesh_owner[ent.container] = mesh.entity_id
         return mesh
 
-    # Pass 1: realize all explicitly rendered surfaces / 3D manifolds / realizations
+    # Pass 1: realize surfaces, realizations, and constraint assemblies
     for it in items:
         ent = entities.get(it.entity)
-        if isinstance(ent, (IRSurface, IRManifold3D, IRRealization)):
+        if isinstance(ent, (IRSurface, IRRealization)):
             ensure_surface_or_realization(it.entity, it.role, it.tags, it.label_latex, add_to_scene=True)
+        elif isinstance(ent, IRConstraintAssembly):
+            a_meshes, a_tubes, a_curves, a_pts = solve_constraint_assembly(
+                ent, outer_role=it.role, outer_tags=list(it.tags), outer_label=it.label_latex
+            )
+            scene.meshes.extend(a_meshes)
+            scene.knot_tubes.extend(a_tubes)
+            scene.curves.extend(a_curves)
+            scene.points.extend(a_pts)
+        elif isinstance(ent, IRCellComplex):
+            c_meshes, c_curves, c_pts = solve_cell_complex(
+                ent, max_dim=3, outer_role=it.role, outer_tags=list(it.tags), outer_label=it.label_latex
+            )
+            scene.meshes.extend(c_meshes)
+            scene.curves.extend(c_curves)
+            scene.points.extend(c_pts)
+        elif isinstance(ent, IRSkeletonView):
+            src_cx = entities.get(ent.source_complex)
+            if isinstance(src_cx, IRCellComplex):
+                c_meshes, c_curves, c_pts = solve_cell_complex(
+                    src_cx, max_dim=ent.max_dim, outer_role=it.role, outer_tags=list(it.tags), outer_label=it.label_latex
+                )
+                scene.meshes.extend(c_meshes)
+                scene.curves.extend(c_curves)
+                scene.points.extend(c_pts)
 
-    # Pass 2: realize CW complexes, curves, interior disks, triangulations, skeletons, spatial graphs, self-intersections
+    # Pass 2: curves, knots/links, triangulations, skeletons, and mesh self-intersections
     for it in items:
         ent = entities.get(it.entity)
-        if ent is None or isinstance(ent, (IRSurface, IRManifold3D, IRRealization)):
+        if ent is None or isinstance(ent, (IRSurface, IRRealization, IRConstraintAssembly, IRCellComplex, IRSkeletonView)):
             continue
 
-        if isinstance(ent, IRCWComplex):
-            cw_k = ent.cw_kind
-            pr = ent.params
-            if cw_k == "deformation_retract" and ent.id in retract_geometry_cache:
-                r_meshes, r_curves, r_pts, _, _ = retract_geometry_cache[ent.id]
-                scene.meshes.extend(r_meshes)
-                scene.curves.extend(r_curves)
-                scene.points.extend(r_pts)
-            elif cw_k == "wedge" or pr.get("quotient_result") == "wedge_spheres_circle":
-                n_sp = int(pr.get("spheres", 0))
-                n_ci = int(pr.get("circles", 0))
-                n_to = int(pr.get("tori", 0))
-                w_meshes, w_curves = build_wedge_sum_geometry(
-                    ent.id, n_sp, n_ci, n_to, role=it.role, tags=list(it.tags), label_latex=it.label_latex
+        if isinstance(ent, IRKnotLink):
+            centerlines, tube_r = build_knot_link_centerlines(ent)
+            for ci, cl in enumerate(centerlines):
+                comp_tags = list(it.tags) + ["knot_tube", f"comp_{ci + 1}"]
+                t_mesh = build_closed_tube_mesh(
+                    f"{ent.id}_c{ci}",
+                    cl,
+                    tube_r,
+                    all_centerlines=centerlines,
+                    comp_index=ci,
+                    role=it.role,
+                    tags=comp_tags,
+                    label_latex=it.label_latex if ci == 0 else None,
                 )
-                scene.meshes.extend(w_meshes)
-                scene.curves.extend(w_curves)
-            elif pr.get("attachment_type") == "torus_meridian_disks":
-                k_d = int(pr.get("disk_count", 4))
-                tf = TorusFrame3D(center=(0.0, 0.0, 0.0), R=TORUS_R, r=TORUS_r, axis="z")
-                t_mesh = build_torus_mesh_from_frame(
-                    f"{ent.id}_torus",
-                    tf,
-                    role="shell",
-                    tags=list(it.tags) + ["cw_torus_shell"],
-                    container_id=ent.id,
-                )
-                t_mesh.transparent_shell = True
-                t_mesh.label_latex = it.label_latex
-                scene.meshes.append(t_mesh)
-                d_meshes, d_rims = build_meridian_disks_on_torus(
-                    f"{ent.id}_disks",
-                    tf,
-                    placement=None,
-                    multiplicity=k_d,
-                    role="auxiliary",
-                    tags=["meridian_disk"],
-                    host_id=t_mesh.entity_id,
-                )
-                for dm in d_meshes:
-                    dm.container_id = ent.id
-                scene.meshes.extend(d_meshes)
-                scene.curves.extend(d_rims)
-                scene.curves.append(
-                    build_equator_curve(
-                        f"{ent.id}_in_eq",
-                        torus_frame=tf,
-                        placement="inner",
-                        role="auxiliary",
-                        tags=["equator"],
-                        host_id=t_mesh.entity_id,
+                scene.knot_tubes.append(
+                    KnotTube3D(
+                        entity_id=ent.id,
+                        component_index=ci,
+                        centerline=cl,
+                        tube_radius=tube_r,
+                        tube_mesh=t_mesh,
+                        role=it.role,
+                        tags=comp_tags,
+                        label_latex=it.label_latex if ci == 0 else None,
+                        component_label_latex=it.component_labels.get(ci + 1),
+                        knot_name=ent.name,
                     )
                 )
-                # Junction points where the inner equatorial circle meets each meridian disk
-                phis_j = _meridian_angles_for_torus(tf, None, k_d)
-                for j_idx, phi_j in enumerate(phis_j):
-                    jp, jn = torus_point_normal_frame(math.pi, phi_j, tf)
-                    scene.points.append(
-                        Point3D(
-                            entity_id=f"{ent.id}_pt{j_idx}",
-                            pos=jp,
-                            selector_path=("Submanifold", "Vertex"),
-                            role="primary",
-                            tags=["cw_junction"],
-                            host_surface_id=t_mesh.entity_id,
-                            surface_normal=jn,
-                        )
-                    )
-            elif pr.get("quotient_result") == "tangent_sphere_ring":
-                k_s = int(pr.get("sphere_count", 4))
-                s_meshes, s_frames = build_tangent_spheres(
-                    ent.id, k_s, "tangent_ring", role=it.role, tags=list(it.tags), label_latex=it.label_latex
-                )
-                scene.meshes.extend(s_meshes)
-                for idx_s, (sm, sfr) in enumerate(zip(s_meshes, s_frames)):
-                    scene.curves.append(
-                        build_equator_curve(
-                            f"{ent.id}_eq{idx_s}",
-                            sphere_frame=sfr,
-                            placement="horizontal",
-                            role="auxiliary",
-                            tags=["equator"],
-                            host_id=sm.entity_id,
-                        )
-                    )
-            elif pr.get("attachment_type") == "sphere_chain_arc":
-                k_s = int(pr.get("sphere_count", 4))
-                s_meshes, s_frames = build_tangent_spheres(
-                    ent.id, k_s, "tangent_chain", role=it.role, tags=list(it.tags), label_latex=it.label_latex
-                )
-                scene.meshes.extend(s_meshes)
-                for idx_s, (sm, sfr) in enumerate(zip(s_meshes, s_frames)):
-                    scene.curves.append(
-                        build_equator_curve(
-                            f"{ent.id}_eq{idx_s}",
-                            sphere_frame=sfr,
-                            placement="horizontal",
-                            role="auxiliary",
-                            tags=["equator"],
-                            host_id=sm.entity_id,
-                        )
-                    )
-                scene.curves.append(
-                    build_sphere_chain_attached_arc(
-                        f"{ent.id}_arc", k_s, r_s=0.72, role=it.role, tags=list(it.tags)
-                    )
-                )
-
-        elif isinstance(ent, IRSubmanifoldDisk):
-            host_id = ent.host_surface
-            ensure_surface_or_realization(host_id, "context", [], None, add_to_scene=False)
-            tf = _ensure_torus_frame(host_id)
-            resolved_host = frame_mesh_owner.get(host_id, host_id)
-            d_meshes, d_rims = build_meridian_disks_on_torus(
-                ent.id,
-                tf,
-                placement=ent.placement,
-                multiplicity=ent.multiplicity,
-                role=it.role,
-                tags=list(it.tags),
-                label_latex=it.label_latex,
-                host_id=resolved_host,
-            )
-            for dm in d_meshes:
-                dm.container_id = _root_container(host_id)
-            scene.meshes.extend(d_meshes)
-            scene.curves.extend(d_rims)
 
         elif isinstance(ent, IRCurveOnSurface):
             host_id = ent.host_surface
             host_mesh = ensure_surface_or_realization(host_id, "context", [], None, add_to_scene=False)
-            resolved_host = frame_mesh_owner.get(host_id, host_id)
-            dt0 = ent.dehn_thurston[0] if ent.dehn_thurston else None
-
-            if ent.curve_kind == "equator":
-                if host_id in multi_sphere_frames:
-                    for idx_ms, (m_eid, sf_i) in enumerate(multi_sphere_frames[host_id]):
-                        scene.curves.append(
-                            build_equator_curve(
-                                f"{ent.id}_s{idx_ms}",
-                                sphere_frame=sf_i,
-                                placement=ent.placement or "horizontal",
-                                role=it.role,
-                                tags=list(it.tags),
-                                label_latex=it.label_latex if idx_ms == 0 else None,
-                                host_id=m_eid,
-                            )
-                        )
-                elif _is_sphere_like(host_id):
-                    sf = _ensure_sphere_frame(host_id)
-                    scene.curves.append(
-                        build_equator_curve(
-                            ent.id,
-                            sphere_frame=sf,
-                            placement=ent.placement or "horizontal",
-                            role=it.role,
-                            tags=list(it.tags),
-                            label_latex=it.label_latex,
-                            host_id=resolved_host,
-                        )
+            if ent.curve_kind == "edge_loop" and host_id in handle_graph_fields:
+                scene.curves.extend(
+                    extract_edge_meridian_loops(
+                        ent.id,
+                        handle_graph_fields[host_id],
+                        ent.edge_indices,
+                        role=it.role,
+                        tags=list(it.tags),
+                        label_latex=it.label_latex,
+                        host_surface_id=host_id,
                     )
-                else:
-                    tf = _ensure_torus_frame(host_id)
-                    scene.curves.append(
-                        build_equator_curve(
-                            ent.id,
-                            torus_frame=tf,
-                            placement=ent.placement or "outer",
-                            role=it.role,
-                            tags=list(it.tags),
-                            label_latex=it.label_latex,
-                            host_id=resolved_host,
-                        )
+                )
+            elif host_id in genus_fields:
+                scene.curves.append(
+                    synthesize_curve_on_genus_surface(
+                        ent,
+                        genus_fields[host_id],
+                        host_mesh.cuff_loops if host_mesh else {},
+                        role=it.role,
+                        tags=list(it.tags),
+                        label_latex=it.label_latex,
                     )
-            elif dt0 is not None and dt0.seam_or_cuff_id == 200:
-                # \Core(M) on MobiusBand (R=1.25) or Annulus (r_mid=1.0)
-                host_ent = entities.get(host_id)
-                is_mob = isinstance(host_ent, IRSurface) and not host_ent.invariants.orientable
-                rad_core = 1.25 if is_mob else 1.0
-                pts_c = [(rad_core * math.cos(2.0 * math.pi * k / 120), rad_core * math.sin(2.0 * math.pi * k / 120), 0.0) for k in range(120)]
+                )
+            elif ent.slope is not None:
+                p_s, q_s = ent.slope
+                n_s = max(180, 32 * (abs(p_s) + abs(q_s)))
+                pts_t: List[Vec3] = []
+                nrms_t: List[Vec3] = []
+                for k in range(n_s):
+                    t = 2.0 * math.pi * k / n_s
+                    pos, nrm = torus_point_normal(q_s * t, p_s * t, TORUS_R, TORUS_r)
+                    pts_t.append(pos)
+                    nrms_t.append(nrm)
+                scene.curves.append(
+                    Curve3D(
+                        entity_id=ent.id,
+                        points=pts_t,
+                        closed=True,
+                        selector_path=("Submanifold", "Curve"),
+                        role=it.role,
+                        tags=list(it.tags),
+                        label_latex=it.label_latex,
+                        host_surface_id=host_id,
+                        surface_normals=nrms_t,
+                    )
+                )
+            else:
+                n_s = 128
+                pts_c: List[Vec3] = []
+                nrms_c: List[Vec3] = []
+                for k in range(n_s):
+                    t = 2.0 * math.pi * k / n_s
+                    if ent.curve_kind == "meridian":
+                        pos, nrm = torus_point_normal(t, 0.0, TORUS_R, TORUS_r)
+                    else:
+                        pos, nrm = torus_point_normal(0.0, t, TORUS_R, TORUS_r)
+                    pts_c.append(pos)
+                    nrms_c.append(nrm)
                 scene.curves.append(
                     Curve3D(
                         entity_id=ent.id,
@@ -5364,132 +3046,14 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
                         role=it.role,
                         tags=list(it.tags),
                         label_latex=it.label_latex,
-                        host_surface_id=resolved_host,
-                    )
-                )
-            elif ent.curve_kind == "cover_lift" and host_id in sym_genus_fields:
-                scene.curves.extend(
-                    synthesize_cover_lift_curves(
-                        ent, sym_genus_fields[host_id], role=it.role, tags=list(it.tags), label_latex=it.label_latex
-                    )
-                )
-            elif host_id in genus_fields and host_mesh is not None:
-                c3 = synthesize_curve_on_genus_surface(
-                    ent, genus_fields[host_id], host_mesh.cuff_loops, it.role, it.tags, it.label_latex
-                )
-                scene.curves.append(c3)
-            else:
-                # Curve on torus T^2 (standard horizontal OR nested/vertical frame!)
-                tf = _ensure_torus_frame(host_id)
-                if ent.slope is not None:
-                    p_s, q_s = ent.slope
-                    d_g = math.gcd(abs(p_s), abs(q_s))
-                    p0, q0 = abs(p_s) // d_g, abs(q_s) // d_g
-                    th_sign = -1.0 if (p_s * q_s > 0) else 1.0
-                    bu, bv = _bezout_uv(p0, q0) if d_g > 1 else (0, 1)
-                    n_s = 160 + 36 * (p0 + q0)
-                    for comp in range(d_g):
-                        d_phi = 2.0 * math.pi * (comp * bu) / d_g
-                        d_th = 2.0 * math.pi * (comp * bv) / d_g
-                        pts_pq: List[Vec3] = []
-                        nrms_pq: List[Vec3] = []
-                        for k in range(n_s):
-                            s = 2.0 * math.pi * k / n_s
-                            p_pt, n_pt = torus_point_normal_frame(th_sign * q0 * s + d_th, p0 * s + d_phi, tf)
-                            pts_pq.append(p_pt)
-                            nrms_pq.append(n_pt)
-                        comp_tags = list(it.tags) + [f"comp_{comp + 1}"]
-                        scene.curves.append(
-                            Curve3D(
-                                entity_id=f"{ent.id}_c{comp}" if d_g > 1 else ent.id,
-                                points=pts_pq,
-                                closed=True,
-                                selector_path=("Submanifold", "Curve"),
-                                role=it.role,
-                                tags=comp_tags,
-                                label_latex=it.label_latex if comp == 0 else None,
-                                host_surface_id=resolved_host,
-                                surface_normals=nrms_pq,
-                            )
-                        )
-                elif ent.curve_kind == "meridian" or (dt0 is not None and dt0.intersection_m == 0):
-                    scene.curves.extend(
-                        build_meridian_curves_on_torus(
-                            ent.id,
-                            tf,
-                            placement=ent.placement,
-                            multiplicity=ent.multiplicity,
-                            role=it.role,
-                            tags=list(it.tags),
-                            label_latex=it.label_latex,
-                            host_id=resolved_host,
-                        )
-                    )
-                else:
-                    dt = ent.dehn_thurston[0] if ent.dehn_thurston else None
-                    m_val = dt.intersection_m if dt else 0
-                    t_val = dt.twist_t if dt else 1
-                    pts: List[Vec3] = []
-                    nrms: List[Vec3] = []
-                    n_s = 128
-                    for k in range(n_s):
-                        s = 2.0 * math.pi * k / n_s
-                        if m_val == 0:
-                            p, n = torus_point_normal_frame(s, 0.0, tf)
-                        else:
-                            p, n = torus_point_normal_frame(0.35 * math.pi + t_val * s, s, tf)
-                        pts.append(p)
-                        nrms.append(n)
-                    scene.curves.append(
-                        Curve3D(
-                            entity_id=ent.id,
-                            points=pts,
-                            closed=True,
-                            selector_path=("Submanifold", "Curve"),
-                            role=it.role,
-                            tags=list(it.tags),
-                            label_latex=it.label_latex,
-                            host_surface_id=resolved_host,
-                            surface_normals=nrms,
-                        )
-                    )
-
-        elif isinstance(ent, IRKnotLink):
-            if ent.id in coupled_link_geometry:
-                curves_3d, t_rad = coupled_link_geometry[ent.id]
-            else:
-                curves_3d, t_rad = build_knot_link_centerlines(ent)
-            for c_idx, c_pts in enumerate(curves_3d):
-                c_tags = list(it.tags) + [f"comp_{c_idx + 1}", "knot_tube"]
-                t_mesh = build_closed_tube_mesh(
-                    entity_id=f"{ent.id}_tube{c_idx}",
-                    centerline=c_pts,
-                    radius=t_rad,
-                    all_centerlines=curves_3d,
-                    comp_index=c_idx,
-                    n_radial=16,
-                    role=it.role,
-                    tags=c_tags,
-                    label_latex=it.label_latex if c_idx == 0 else None,
-                )
-                scene.knot_tubes.append(
-                    KnotTube3D(
-                        entity_id=f"{ent.id}_c{c_idx}",
-                        component_index=c_idx,
-                        centerline=c_pts,
-                        tube_radius=t_rad,
-                        tube_mesh=t_mesh,
-                        role=it.role,
-                        tags=c_tags,
-                        label_latex=it.label_latex if c_idx == 0 else None,
-                        component_label_latex=it.component_labels.get(c_idx + 1),
-                        knot_name=ent.name,
+                        host_surface_id=host_id,
+                        surface_normals=nrms_c,
                     )
                 )
 
         elif isinstance(ent, IRSubSkeleton):
             src = entities.get(ent.source_entity)
-            if isinstance(src, IRTriangulation) and src.lattice is not None:
+            if isinstance(src, IRTriangulation):
                 if src.id not in tri_cache:
                     tri_cache[src.id] = build_torus_triangulation_geometry(src)
                 verts_tn, edges_tn, fpatch = tri_cache[src.id]
@@ -5502,54 +3066,45 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
                                 selector_path=("Submanifold", "Vertex"),
                                 role=it.role,
                                 tags=list(it.tags),
-                                label_latex=it.label_latex if idx_v == 0 else None,
                                 host_surface_id=src.host_surface,
                                 surface_normal=nrm,
                             )
                         )
                 elif ent.skeleton_dim == 1:
-                    for idx_e, (pts, nrms) in enumerate(edges_tn):
+                    for idx_e, (pts_e, nrms_e) in enumerate(edges_tn):
                         scene.curves.append(
                             Curve3D(
                                 entity_id=f"{ent.id}_e{idx_e}",
-                                points=pts,
+                                points=pts_e,
                                 closed=False,
                                 selector_path=("Submanifold", "Edge"),
                                 role=it.role,
                                 tags=list(it.tags),
                                 label_latex=it.label_latex if idx_e == 0 else None,
                                 host_surface_id=src.host_surface,
-                                surface_normals=nrms,
+                                surface_normals=nrms_e,
                             )
                         )
                 elif ent.skeleton_dim == 2:
-                    scene.face_patches.append(
-                        FacePatch3D(
-                            entity_id=ent.id,
-                            verts=fpatch.verts,
-                            tris=fpatch.tris,
-                            face_groups=fpatch.face_groups,
-                            role=it.role,
-                            tags=list(it.tags),
-                            host_surface_id=src.host_surface,
-                        )
-                    )
+                    fpatch.role = it.role
+                    fpatch.tags = list(it.tags)
+                    scene.face_patches.append(fpatch)
 
-        elif isinstance(ent, IRTriangulation) and ent.lattice is not None:
+        elif isinstance(ent, IRTriangulation):
             if ent.id not in tri_cache:
                 tri_cache[ent.id] = build_torus_triangulation_geometry(ent)
             verts_tn, edges_tn, _ = tri_cache[ent.id]
-            for idx_e, (pts, nrms) in enumerate(edges_tn):
+            for idx_e, (pts_e, nrms_e) in enumerate(edges_tn):
                 scene.curves.append(
                     Curve3D(
                         entity_id=f"{ent.id}_e{idx_e}",
-                        points=pts,
+                        points=pts_e,
                         closed=False,
                         selector_path=("Submanifold", "Edge"),
                         role=it.role,
                         tags=list(it.tags),
                         host_surface_id=ent.host_surface,
-                        surface_normals=nrms,
+                        surface_normals=nrms_e,
                     )
                 )
             for idx_v, (pos, nrm) in enumerate(verts_tn):
@@ -5567,62 +3122,19 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
 
         elif isinstance(ent, IRSpatialGraph):
             enc = ent.spatial_encoding
-            if enc.get("format") == "SolidTorusCore":
-                st_id = enc["source_solid_torus"]
-                tf = _ensure_torus_frame(st_id)
-                scene.curves.append(
-                    build_solid_torus_core_curve(
-                        ent.id, tf, role=it.role, tags=list(it.tags), label_latex=it.label_latex
-                    )
-                )
-            elif enc.get("format") == "SolidTorusComplementDual":
-                obs_id = enc["source_obstacle"]
-                tf = _ensure_torus_frame(obs_id)
-                c_id = enc.get("container")
-                sf = _ensure_sphere_frame(c_id) if (c_id and _is_sphere_like(c_id)) else None
-                scene.curves.append(
-                    build_solid_torus_dual_spine_curve(
-                        ent.id,
-                        tf,
-                        container_sphere=sf,
-                        role=it.role,
-                        tags=list(it.tags),
-                        label_latex=it.label_latex,
-                    )
-                )
-            elif "self_intersection_of" in enc:
+            if "self_intersection_of" in enc:
                 real_id = enc["self_intersection_of"]
                 host_mesh = ensure_surface_or_realization(real_id, "context", [], None, add_to_scene=False)
                 if host_mesh is not None:
-                    cs, ps = extract_self_intersections_from_mesh(
-                        host_mesh, ent.id, it.role, list(it.tags), it.label_latex
-                    )
+                    cs, ps = extract_self_intersections_from_mesh(host_mesh, ent.id, it.role, list(it.tags), it.label_latex)
                     scene.curves.extend(cs)
                     scene.points.extend(ps)
-            elif "source_complement" in enc:
-                comp = entities.get(enc["source_complement"])
-                if isinstance(comp, IRComplement3D):
-                    obs = entities.get(comp.obstacle)
-                    if isinstance(obs, IRRealization):
-                        obs_mesh = ensure_surface_or_realization(obs.id, "context", [], None, add_to_scene=False)
-                        if obs_mesh is not None:
-                            if obs.template_id == "klein_figure8":
-                                scene.curves.extend(
-                                    build_klein_figure8_spine(ent.id, obs_mesh, it.role, list(it.tags), it.label_latex)
-                                )
-                            elif obs.template_id == "klein_bottle_classic":
-                                scene.curves.extend(
-                                    build_klein_classic_spine(ent.id, obs_mesh, it.role, list(it.tags), it.label_latex)
-                                )
 
-    # Coupling-aware spatial layout solver:
-    # Keep nested/boundary/disk/tangent assemblies strictly coupled in their shared 3D frame;
-    # stack only genuinely independent uncoupled surface groups vertically (e.g. Case 4 Panel 3).
     if len(scene.meshes) >= 2:
         group_order: List[str] = []
         mesh_group: List[str] = []
         for m in scene.meshes:
-            gk = m.container_id if m.container_id else _root_container(m.entity_id)
+            gk = m.container_id if m.container_id else m.entity_id
             mesh_group.append(gk)
             if gk not in group_order:
                 group_order.append(gk)
@@ -5639,98 +3151,113 @@ def realize_panel_scene(ir: IRProgram, panel: IRPanel) -> PanelScene:
                     if cv.host_surface_id == m_other.entity_id:
                         scene.curves[ci] = _translate_curve(cv, (0.0, y_shift, 0.0), scale=scale)
 
-    # Choose optimal canonical camera angles per topology template
-    scene.default_azimuth_deg, scene.default_elevation_deg = _choose_canonical_camera(ir, scene)
+    scene.default_azimuth_deg, scene.default_elevation_deg = _optimize_camera_from_geometry(scene)
     return scene
 
 
-def _choose_canonical_camera(ir: IRProgram, scene: PanelScene) -> Tuple[float, float]:
-    """Select clean publication viewpoints tailored to each topological family."""
-    has_heegaard_or_ball = False
-    has_tangent_multi = False
-    has_sym_cover = False
-    has_cw_torus_disks = False
-    has_cw_wedge = False
-    retract_cam: Optional[Tuple[float, float]] = None
-    for mesh in scene.meshes:
-        ent = ir.entities.get(mesh.entity_id)
-        if isinstance(ent, IRRealization):
-            if "heegaard" in ent.template_id or ent.template_id.startswith("ball3"):
-                has_heegaard_or_ball = True
-            if ent.spatial_relation in {"tangent_ring", "tangent_chain"}:
-                has_tangent_multi = True
-        elif isinstance(ent, IRSurface) and ent.repr_format == "SymmetricCoveringSurface":
-            has_sym_cover = True
-        elif isinstance(ent, IRManifold3D) and ent.topology == "ball3":
-            has_heegaard_or_ball = True
-        if mesh.container_id and mesh.container_id in ir.entities:
-            c_ent = ir.entities[mesh.container_id]
-            if isinstance(c_ent, IRRealization):
-                if c_ent.template_id.startswith("ball3"):
-                    has_heegaard_or_ball = True
-                elif c_ent.spatial_relation in {"tangent_ring", "tangent_chain"}:
-                    has_tangent_multi = True
-            elif isinstance(c_ent, IRCWComplex):
-                if c_ent.cw_kind == "deformation_retract":
-                    rk = c_ent.params.get("retract_kind")
-                    if rk == "unlink_complement":
-                        retract_cam = (0.0, 28.0)
-                    elif rk == "hopf_complement":
-                        retract_cam = (0.0, 36.0)
-                elif c_ent.cw_kind == "wedge" or c_ent.params.get("quotient_result") == "wedge_spheres_circle":
-                    has_cw_wedge = True
-                elif c_ent.params.get("attachment_type") == "torus_meridian_disks":
-                    has_cw_torus_disks = True
-                elif c_ent.params.get("quotient_result") == "tangent_sphere_ring" or c_ent.params.get("attachment_type") == "sphere_chain_arc":
-                    has_tangent_multi = True
-    if retract_cam is not None:
-        return retract_cam
-    if has_sym_cover:
-        return (-14.0, 56.0)
-    if has_cw_wedge:
-        return (0.0, 20.0)
-    if has_cw_torus_disks:
-        return (-11.0, 36.0)
-    if has_heegaard_or_ball:
-        return (0.0, 29.0)
-    if has_tangent_multi:
-        return (0.0, 26.0)
+def _optimize_camera_from_geometry(scene: PanelScene) -> Tuple[float, float]:
+    """Geometry-driven Auto-Camera Energy Optimizer operating solely on 3D PanelScene geometry."""
+    sample_pts: List[Vec3] = []
+    centroids: List[Vec3] = []
 
-    for mesh in scene.meshes:
-        ent = ir.entities.get(mesh.entity_id)
-        if isinstance(ent, IRRealization):
-            if ent.template_id == "torus_standard":
-                return (-28.0, 36.0)
-            if ent.template_id == "klein_figure8":
-                return (-38.0, 44.0)
-            if ent.template_id == "klein_bottle_classic":
-                return (-22.0, 16.0)
-            if ent.template_id == "rp2_boys":
-                return (-20.0, 44.0)
-            src_m = ir.entities.get(ent.source_manifold)
-            if isinstance(src_m, IRSurface) and src_m.invariants.orientable:
-                inv = src_m.invariants
-                if 2 * inv.genus_or_crosscaps - 2 + inv.boundary_count >= 1:
-                    if inv.genus_or_crosscaps >= 5:
-                        return (-8.0, 62.0)
-                    return (-10.0, 56.0)
-        elif isinstance(ent, IRSurface) and ent.invariants.orientable:
-            inv = ent.invariants
-            if 2 * inv.genus_or_crosscaps - 2 + inv.boundary_count >= 1:
-                if inv.genus_or_crosscaps >= 5:
-                    # Slightly higher elevation opens every handle hole across multi-row 2D layouts
-                    return (-8.0, 62.0)
-                # Classic Farb-Margalit / Hatcher elevated front view of horizontal handles & cuffs
-                return (-10.0, 56.0)
-    if scene.knot_tubes:
-        kname = scene.knot_tubes[0].knot_name
-        if kname == "hopf":
-            return (-16.0, 52.0)
-        if kname in {"square_knot", "granny_knot"}:
-            return (0.0, 72.0)
-        if kname in {"whitehead", "three_twist", "stevedore"}:
-            return (-4.0, 74.0)
-        if kname == "borromean":
-            return (-6.0, 72.0)
-        return (-8.0, 68.0)
-    return (-22.0, 34.0)
+    for m in scene.meshes:
+        if not m.verts:
+            continue
+        step = max(1, len(m.verts) // 40)
+        sub = m.verts[::step]
+        sample_pts.extend(sub)
+        n_sub = len(sub)
+        centroids.append((sum(p[0] for p in sub) / n_sub, sum(p[1] for p in sub) / n_sub, sum(p[2] for p in sub) / n_sub))
+
+    for kt in scene.knot_tubes:
+        if not kt.centerline:
+            continue
+        step = max(1, len(kt.centerline) // 36)
+        sample_pts.extend(kt.centerline[::step])
+
+    for cv in scene.curves:
+        if not cv.points:
+            continue
+        step = max(1, len(cv.points) // 24)
+        sample_pts.extend(cv.points[::step])
+
+    key_pts: List[Vec3] = [pt.pos for pt in scene.points]
+    sample_pts.extend(key_pts)
+
+    if not sample_pts:
+        return (-20.0, 32.0)
+
+    xs = [p[0] for p in sample_pts]
+    ys = [p[1] for p in sample_pts]
+    zs = [p[2] for p in sample_pts]
+    span_x = max(1e-3, max(xs) - min(xs))
+    span_y = max(1e-3, max(ys) - min(ys))
+    span_z = max(1e-3, max(zs) - min(zs))
+    span_xy = max(span_x, span_y)
+    diag = max(1e-3, math.sqrt(span_x * span_x + span_y * span_y + span_z * span_z))
+
+    z_ratio = min(1.0, span_z / span_xy)
+    is_pure_knot = (len(scene.meshes) == 0 and len(scene.knot_tubes) > 0)
+
+    if is_pure_knot:
+        target_el = 68.0
+        cand_azs = (-14.0, -6.0, 0.0, 8.0)
+        cand_els = (56.0, 64.0, 72.0)
+    else:
+        target_el = 26.0 + 34.0 * max(0.0, min(1.0, (0.58 - z_ratio) / 0.42))
+        cand_azs = (-32.0, -22.0, -12.0, 0.0, 12.0, 22.0)
+        cand_els = (22.0, 28.0, 34.0, 42.0, 52.0, 60.0)
+
+    def cam_basis(az_deg: float, el_deg: float) -> Tuple[Vec3, Vec3]:
+        az = math.radians(az_deg)
+        el = math.radians(el_deg)
+        vx = math.sin(az) * math.cos(el)
+        vy = -math.cos(az) * math.cos(el)
+        vz = math.sin(el)
+        view = v_norm((vx, vy, vz))
+        world_up = (0.0, 0.0, 1.0)
+        right = v_norm(v_cross(world_up, view))
+        up = v_cross(view, right)
+        return right, up
+
+    best_score = -1e18
+    best_cam = (-18.0, round(target_el, 1))
+
+    anchors: List[Vec3] = []
+    for p in centroids + key_pts:
+        if all(v_len(v_sub(p, q)) > 0.25 for q in anchors):
+            anchors.append(p)
+
+    for az in cand_azs:
+        for el in cand_els:
+            right, up = cam_basis(az, el)
+            us = [v_dot(p, right) for p in sample_pts]
+            vs = [v_dot(p, up) for p in sample_pts]
+            su = max(us) - min(us)
+            sv = max(vs) - min(vs)
+            area_score = math.sqrt(max(0.0, su * sv)) / diag
+
+            sep_score = 0.0
+            if len(anchors) >= 2:
+                proj_a = [(v_dot(a, right), v_dot(a, up)) for a in anchors]
+                min_d = 1e9
+                for i in range(len(proj_a)):
+                    for j in range(i + 1, len(proj_a)):
+                        d2d = math.hypot(proj_a[i][0] - proj_a[j][0], proj_a[i][1] - proj_a[j][1])
+                        if d2d < min_d:
+                            min_d = d2d
+                sep_score = min(0.45, min_d / diag)
+
+            el_pen = -0.00055 * ((el - target_el) ** 2)
+            # For 1D horizontal chains (span_x >> span_y & span_z), prefer head-on azimuth (az ~ 0);
+            # otherwise mild 3/4 azimuth (~ -14 deg) for 3D depth separation.
+            is_horiz_chain = (span_x > 2.2 * max(span_y, span_z))
+            az_target = 0.0 if is_horiz_chain else -14.0
+            az_pen = -0.00018 * ((az - az_target) ** 2)
+
+            score = 1.60 * area_score + 0.90 * sep_score + el_pen + az_pen
+            if score > best_score:
+                best_score = score
+                best_cam = (az, el)
+
+    return best_cam

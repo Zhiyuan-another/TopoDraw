@@ -1,4 +1,4 @@
-"""Structured compile-time diagnostics for TopoDraw v1.1."""
+"""Structured compile-time diagnostics for TopoDraw v2.0."""
 
 from __future__ import annotations
 

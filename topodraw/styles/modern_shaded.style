@@ -110,6 +110,35 @@
     occlusion: transparent;
   }
 
+  /* Cellular Building-Block 3-Cell Solid Shells & Interior Septum Walls (\begin{assemble}) */
+  Surface.Shading[tag=solid_shell] {
+    model: smooth_phong;
+    base_color: #B4D2F2;
+    highlight_color: #F7FBFF;
+    shadow_color: #4273B2;
+    specular_intensity: 0.42;
+    specular_exponent: 19;
+    ambient_occlusion: 0.34;
+    rim_darkening: 0.26;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 0.50;
+    occlusion: transparent;
+  }
+
+  Surface.Shading[tag=cell_interior] {
+    model: smooth_phong;
+    base_color: #8FB4DF;
+    highlight_color: #EAF3FF;
+    shadow_color: #365D94;
+    specular_intensity: 0.26;
+    specular_exponent: 15;
+    ambient_occlusion: 0.28;
+    rim_darkening: 0.18;
+    light_dir: vec3(-0.35, 0.55, 0.76);
+    opacity: 0.72;
+    occlusion: transparent;
+  }
+
   /* Volumetric 1D Knots & Multi-Component Links (Harmonized Satin Tubes with Shared Lighting) */
   Surface.Shading[tag=knot_tube] {
     model: smooth_phong;
@@ -319,6 +348,55 @@
     stroke_width: 1.15pt;
     dash_array: 3.0pt, 2.6pt;
     line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=cell_edge]:visible {
+    stroke: #133566;
+    stroke_width: 1.75pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=cell_edge]:hidden {
+    visibility: visible;
+    stroke: #6C91C2;
+    stroke_width: 1.05pt;
+    dash_array: 3.4pt, 2.8pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Curve[tag=cell_seam]:visible {
+    stroke: #1B447A;
+    stroke_width: 1.50pt;
+    dash_array: none;
+    line_cap: round;
+  }
+
+  Submanifold.Curve[tag=cell_seam]:hidden {
+    visibility: visible;
+    stroke: #6E93C4;
+    stroke_width: 1.15pt;
+    dash_array: 3.6pt, 3.0pt;
+    line_cap: butt;
+  }
+
+  Submanifold.Vertex[tag=cell_vertex]:visible {
+    shape: circle;
+    radius: 2.7pt;
+    fill: #0F294A;
+    halo_color: #FFFFFF;
+    halo_width: 1.3pt;
+    z_layer: foreground;
+    silhouette_clamp: keep_visible;
+  }
+
+  Submanifold.Vertex[tag=cell_vertex]:hidden {
+    visibility: visible;
+    shape: circle;
+    radius: 1.9pt;
+    fill: #7093C0;
+    halo_color: #FFFFFF;
+    halo_width: 0.7pt;
   }
 
   Submanifold.Curve[tag=torus_knot]:visible {
